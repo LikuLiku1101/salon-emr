@@ -1720,7 +1720,7 @@ export default function TreatmentForm({
         </div>
 
         {/* 次回予約・メモなどのフォーム */}
-        <form action={handleSubmit} className="space-y-8 pt-10 pb-12 border-t border-gray-300">
+        <form action={handleSubmit} className="space-y-5 pt-4 pb-12 border-t border-gray-200">
           <input type="hidden" name="status" value={status} />
           <input type="hidden" name="cancellation_fee" value={cancellationFee} />
           {/* 画像パスを送信するための隠しフィールド */}
@@ -1741,55 +1741,99 @@ export default function TreatmentForm({
             ].join('、')} 
           />
 
-          
-          {/* 来店・お支払い情報・ハンドピース */}
-          <div className="space-y-6 pt-10 border-t">
-            <h3 className="font-bold text-xl border-l-4 border-[var(--salon-purple)] pl-2 text-gray-800">ご来店・お支払い情報</h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-gray-50 p-4 rounded-md border">
+          {/* 来店・お支払い情報・ハンドピース（コンパクト版） */}
+          <div className="space-y-3">
+            <h3 className="font-bold text-sm sm:text-base border-l-4 border-[var(--salon-purple)] pl-2 text-gray-800">
+              ご来店・お支払い情報
+            </h3>
 
-              {/* 支払い状況 */}
-              <div className="space-y-2">
-                <Label className="font-bold text-gray-700">支払い状況</Label>
-                <div className="flex gap-2 h-[82px]">
-                  {['本日一括支払い', '一括支払い済み', '都度'].map(status => (
+            <div className="bg-gray-50 p-3 rounded-xl border space-y-2.5">
+              {/* 1. 支払い状況（スリムボタン） */}
+              <div className="flex items-center gap-2">
+                <Label className="text-xs font-bold text-gray-600 w-16 shrink-0">支払状況</Label>
+                <div className="grid grid-cols-3 gap-1.5 flex-1">
+                  {([
+                    { value: '本日一括支払い', label: '本日一括' },
+                    { value: '一括支払い済み', label: '一括済' },
+                    { value: '都度', label: '都度' },
+                  ] as const).map(item => (
                     <button
-                      key={status}
+                      key={item.value}
                       type="button"
                       onClick={() => {
-                        setPaymentStatus(status);
-                        if (status === '本日一括支払い' && !newSelectedSet && bookedCourse) {
+                        setPaymentStatus(item.value);
+                        if (item.value === '本日一括支払い' && !newSelectedSet && bookedCourse) {
                           setNewSelectedSet(bookedCourse);
                         }
-                        setIsAmountManuallyEdited(false); // 状況を変えたら自動計算を復活させる
+                        setIsAmountManuallyEdited(false);
                       }}
                       className={cn(
-                        "flex-1 px-1 flex flex-col justify-center items-center text-[11px] xl:text-sm font-bold rounded-sm border transition-colors shadow-sm whitespace-pre-line leading-tight",
-                        paymentStatus === status 
-                          ? "bg-[var(--salon-purple)] text-white border-[var(--salon-purple)]" 
-                          : "bg-white text-gray-700 border-gray-300 hover:bg-gray-100"
+                        "h-9 px-2 flex items-center justify-center text-xs font-black rounded-lg border transition-colors shadow-xs",
+                        paymentStatus === item.value
+                          ? "bg-[var(--salon-purple)] text-white border-[var(--salon-purple)]"
+                          : "bg-white text-gray-700 border-gray-200 hover:bg-gray-100"
                       )}
                     >
-                      {status.replace('一括支払い', '一括\n支払い')}
+                      {item.label}
                     </button>
                   ))}
                 </div>
                 <input type="hidden" name="payment_status" value={paymentStatus} />
               </div>
 
-              {/* 支払方法 */}
-              <div className="space-y-2">
-                <Label className="font-bold text-gray-700">支払方法</Label>
-                <div className="flex gap-2 h-[82px]">
+              {/* 本日一括時のみ開くセット・回数選択 */}
+              {paymentStatus === '本日一括支払い' && (
+                <div className="grid grid-cols-2 gap-2 bg-blue-50/80 p-2.5 rounded-lg border border-blue-200">
+                  <div className="flex items-center gap-1.5">
+                    <Label className="text-[11px] font-bold text-gray-600 shrink-0">セット</Label>
+                    <select 
+                      name="new_selected_set"
+                      value={newSelectedSet} 
+                      onChange={(e) => {
+                        setNewSelectedSet(e.target.value);
+                        setIsAmountManuallyEdited(false);
+                      }}
+                      className="h-8 flex-1 px-2 text-xs font-bold bg-white border rounded-md border-gray-300"
+                    >
+                      <option value="">選択</option>
+                      {Object.keys(SET_PRICING).map(set => (
+                        <option key={set} value={set}>{set}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <Label className="text-[11px] font-bold text-gray-600 shrink-0">回数</Label>
+                    <select 
+                      name="new_set_installments"
+                      value={newSetInstallments} 
+                      onChange={(e) => {
+                        setNewSetInstallments(e.target.value);
+                        setIsAmountManuallyEdited(false);
+                      }}
+                      className="h-8 flex-1 px-2 text-xs font-bold bg-white border rounded-md border-gray-300"
+                    >
+                      <option value="3">3回</option>
+                      <option value="6">6回</option>
+                      <option value="12">12回</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {/* 2. 支払方法（スリムボタン） */}
+              <div className="flex items-center gap-2">
+                <Label className="text-xs font-bold text-gray-600 w-16 shrink-0">支払方法</Label>
+                <div className="grid grid-cols-3 gap-1.5 flex-1">
                   {['現金', 'カード', 'せたぺい'].map(method => (
                     <button
                       key={method}
                       type="button"
                       onClick={() => setPaymentMethod(method)}
                       className={cn(
-                        "flex-1 px-1 flex flex-col justify-center items-center text-xs xl:text-sm font-bold rounded-sm border transition-colors shadow-sm",
+                        "h-9 px-2 flex items-center justify-center text-xs font-black rounded-lg border transition-colors shadow-xs",
                         paymentMethod === method 
                           ? "bg-[var(--salon-purple)] text-white border-[var(--salon-purple)]" 
-                          : "bg-white text-gray-700 border-gray-300 hover:bg-gray-100"
+                          : "bg-white text-gray-700 border-gray-200 hover:bg-gray-100"
                       )}
                     >
                       {method}
@@ -1799,16 +1843,13 @@ export default function TreatmentForm({
                 <input type="hidden" name="payment_method" value={paymentMethod} />
               </div>
 
-              {/* 来店状況（都度・通算の何回目か） */}
-              <div className="space-y-2 col-span-1 md:col-span-2 pt-2 border-t mt-2">
-                <Label htmlFor="visit_count" className="font-bold text-gray-700">
-                  来店状況（都度・来店回数）
-                </Label>
-                <div className="flex items-center gap-3">
-                  <span className="text-sm font-bold text-gray-600 shrink-0">
-                    {paymentStatus === "都度" ? "都度" : "来店"}
-                  </span>
-                  <div className="relative w-32">
+              {/* 3. 来店回数 ＆ 追加オプション（1行〜2列でコンパクトに配置） */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-gray-200/80">
+                <div className="flex items-center gap-2">
+                  <Label htmlFor="visit_count" className="text-xs font-bold text-gray-600 w-16 shrink-0">
+                    {paymentStatus === "都度" ? "都度回数" : "来店回数"}
+                  </Label>
+                  <div className="relative w-24">
                     <Input
                       type="number"
                       min={1}
@@ -1816,221 +1857,185 @@ export default function TreatmentForm({
                       name="visit_count"
                       value={visitCount}
                       onChange={(e) => setVisitCount(e.target.value)}
-                      className="h-11 bg-white font-black text-lg text-center pr-10"
+                      className="h-9 bg-white font-black text-sm text-center pr-8 rounded-lg"
                     />
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-500">
+                    <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-gray-400">
                       回目
                     </span>
                   </div>
-                  <span className="text-[11px] font-bold text-gray-400">
-                    ※紙の施術シート「都度 〇 回目」と連動します
-                  </span>
                 </div>
-              </div>
 
-              {/* === 下段：支払金額とセット選択（本日一括時のみ） === */}
-              {paymentStatus === '本日一括支払い' && (
-                <div className="space-y-2 col-span-1 md:col-span-2 pt-2 border-t mt-2">
-                  <Label className="font-bold text-[var(--salon-purple)]">本日契約するセット・回数を選択</Label>
-                  <div className="grid grid-cols-2 gap-4 bg-blue-50 p-4 rounded-md border border-blue-200">
-                    <div className="space-y-1">
-                      <Label className="text-xs font-bold text-gray-600">セット</Label>
-                      <select 
-                        name="new_selected_set"
-                        value={newSelectedSet} 
+                <div className="flex items-center gap-2">
+                  <Label className="text-xs font-bold text-gray-600 w-16 sm:w-auto shrink-0">オプション</Label>
+                  <div className="grid grid-cols-2 gap-1.5 flex-1">
+                    <label className={cn(
+                      "flex items-center justify-center gap-1.5 cursor-pointer px-2 h-9 border rounded-lg text-xs font-bold transition-colors shadow-xs",
+                      hasShaving ? "bg-[var(--salon-purple)]/10 border-[var(--salon-purple)] text-[var(--salon-purple)]" : "bg-white border-gray-200 text-gray-700 hover:bg-gray-50"
+                    )}>
+                      <input 
+                        type="checkbox" 
+                        checked={hasShaving}
                         onChange={(e) => {
-                          setNewSelectedSet(e.target.value);
+                          setHasShaving(e.target.checked);
                           setIsAmountManuallyEdited(false);
                         }}
-                        className="w-full p-2 border rounded border-gray-300"
-                      >
-                        <option value="">選択してください</option>
-                        {Object.keys(SET_PRICING).map(set => (
-                          <option key={set} value={set}>{set}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="space-y-1">
-                      <Label className="text-xs font-bold text-gray-600">回数</Label>
-                      <select 
-                        name="new_set_installments"
-                        value={newSetInstallments} 
+                        className="w-3.5 h-3.5 rounded border-gray-300 text-[var(--salon-purple)]"
+                      />
+                      <span>剃毛 (+1,500)</span>
+                    </label>
+                    <label className={cn(
+                      "flex items-center justify-center gap-1.5 cursor-pointer px-2 h-9 border rounded-lg text-xs font-bold transition-colors shadow-xs",
+                      hasAnesthesia ? "bg-[var(--salon-purple)]/10 border-[var(--salon-purple)] text-[var(--salon-purple)]" : "bg-white border-gray-200 text-gray-700 hover:bg-gray-50"
+                    )}>
+                      <input 
+                        type="checkbox" 
+                        checked={hasAnesthesia}
                         onChange={(e) => {
-                          setNewSetInstallments(e.target.value);
+                          setHasAnesthesia(e.target.checked);
                           setIsAmountManuallyEdited(false);
                         }}
-                        className="w-full p-2 border rounded border-gray-300"
-                      >
-                        <option value="3">3回</option>
-                        <option value="6">6回</option>
-                        <option value="12">12回</option>
-                      </select>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* キャンペーン選択 */}
-              <div className="space-y-2 col-span-1 md:col-span-2 pt-2 border-t mt-2">
-                <Label className="font-bold text-gray-700">適用するキャンペーン</Label>
-                <div className="relative">
-                  <select
-                    value={selectedCampaign}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setSelectedCampaign(val);
-                      if (val === PINSET_MONITOR_CAMPAIGN && !pinsetMinutes) {
-                        setPinsetMinutes("20");
-                      }
-                      setIsAmountManuallyEdited(false); // 再計算を許可
-                    }}
-                    className="h-11 w-full bg-white border border-gray-200 rounded-md text-sm font-black text-gray-800 px-3 outline-none focus:ring-2 focus:ring-[var(--salon-purple)]/20 transition-all cursor-pointer hover:border-[var(--salon-purple)]/30 appearance-none shadow-sm"
-                  >
-                    <option value="">キャンペーンを利用しない</option>
-                    {Object.keys(CAMPAIGNS).map(c => (
-                      <option key={c} value={c}>{c}</option>
-                    ))}
-                  </select>
-                  <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-gray-400">
-                    <ChevronRight className="w-4 h-4 rotate-90" />
+                        className="w-3.5 h-3.5 rounded border-gray-300 text-[var(--salon-purple)]"
+                      />
+                      <span>麻酔 (+2,200)</span>
+                    </label>
                   </div>
                 </div>
               </div>
 
-              {/* 追加オプション */}
-              <div className="space-y-2 col-span-1 md:col-span-2 pt-2 border-t mt-2">
-                <Label className="font-bold text-gray-700">追加オプション</Label>
-                <div className="flex gap-4">
-                  <label className="flex items-center gap-2 cursor-pointer bg-white px-4 py-2 border rounded-md shadow-sm hover:bg-gray-50 transition-colors flex-1">
-                    <input 
-                      type="checkbox" 
-                      checked={hasShaving}
+              {/* 4. キャンペーン ＆ 支払金額 */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-gray-200/80">
+                <div className="flex items-center gap-2">
+                  <Label className="text-xs font-bold text-gray-600 w-16 shrink-0">キャンペ</Label>
+                  <div className="relative flex-1">
+                    <select
+                      value={selectedCampaign}
                       onChange={(e) => {
-                        setHasShaving(e.target.checked);
-                        setIsAmountManuallyEdited(false); // 再計算を許可
+                        const val = e.target.value;
+                        setSelectedCampaign(val);
+                        if (val === PINSET_MONITOR_CAMPAIGN && !pinsetMinutes) {
+                          setPinsetMinutes("20");
+                        }
+                        setIsAmountManuallyEdited(false);
                       }}
-                      className="w-4 h-4 rounded border-gray-300 text-[var(--salon-purple)] focus:ring-[var(--salon-purple)]"
-                    />
-                    <span className="text-sm font-bold text-gray-700">剃毛 (+1,500円)</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer bg-white px-4 py-2 border rounded-md shadow-sm hover:bg-gray-50 transition-colors flex-1">
-                    <input 
-                      type="checkbox" 
-                      checked={hasAnesthesia}
+                      className="h-9 w-full bg-white border border-gray-200 rounded-lg text-xs font-black text-gray-800 px-2.5 pr-7 outline-none focus:ring-2 focus:ring-[var(--salon-purple)]/20 transition-all cursor-pointer appearance-none shadow-xs"
+                    >
+                      <option value="">利用しない</option>
+                      {Object.keys(CAMPAIGNS).map(c => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                    <div className="absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none text-gray-400">
+                      <ChevronRight className="w-3.5 h-3.5 rotate-90" />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <Label htmlFor="payment_amount" className="text-xs font-bold text-gray-600 w-16 sm:w-auto shrink-0 flex flex-col leading-tight">
+                    <span>支払金額</span>
+                    {isFemale && <span className="text-[var(--salon-magenta)] text-[9px]">女性10%OFF</span>}
+                  </Label>
+                  <div className="relative flex-1">
+                    <Input 
+                      type="number" 
+                      id="payment_amount" 
+                      name="payment_amount" 
+                      placeholder="例: 15000"
+                      value={paymentAmount}
                       onChange={(e) => {
-                        setHasAnesthesia(e.target.checked);
-                        setIsAmountManuallyEdited(false); // 再計算を許可
+                        setPaymentAmount(e.target.value);
+                        setIsAmountManuallyEdited(true);
                       }}
-                      className="w-4 h-4 rounded border-gray-300 text-[var(--salon-purple)] focus:ring-[var(--salon-purple)]"
+                      className="h-9 bg-white font-black text-base pl-7 rounded-lg"
                     />
-                    <span className="text-sm font-bold text-gray-700">麻酔 (+2,200円)</span>
-                  </label>
+                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-500 font-bold text-sm">¥</span>
+                  </div>
                 </div>
               </div>
 
-              <div className="space-y-2 col-span-1 md:col-span-2 pt-2 border-t mt-2">
-                <Label htmlFor="payment_amount" className="font-bold text-gray-700">支払金額 {isFemale && <span className="text-[var(--salon-magenta)] text-xs ml-2">※女性10%オフ適用</span>}</Label>
-                <div className="relative">
+              {/* 5. ハンドピース数値記録（同じカード内にスリムに統合） */}
+              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-gray-200/80">
+                <div className="flex items-center gap-2">
+                  <Label htmlFor="handpiece_ipl_count" className="text-xs font-bold text-gray-600 w-16 shrink-0">IPL数値</Label>
                   <Input 
                     type="number" 
-                    id="payment_amount" 
-                    name="payment_amount" 
-                    placeholder="例: 15000"
-                    value={paymentAmount}
-                    onChange={(e) => {
-                      setPaymentAmount(e.target.value);
-                      setIsAmountManuallyEdited(true); // 手動変更フラグを立てる
-                    }}
-                    className="h-12 bg-white font-medium text-lg pl-8"
+                    id="handpiece_ipl_count" 
+                    name="handpiece_ipl_count" 
+                    placeholder="例: 10500"
+                    value={handpieceIpl}
+                    onChange={(e) => setHandpieceIpl(e.target.value)}
+                    className="h-9 bg-white font-bold text-sm rounded-lg flex-1"
                   />
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 font-bold">¥</span>
                 </div>
-              </div>
-            </div>
-
-            {/* ハンドピース数値記録 */}
-            <div className="grid grid-cols-2 gap-4 bg-gray-50 p-4 rounded-md border mt-4">
-              <div className="space-y-2">
-                <Label htmlFor="handpiece_ipl_count" className="font-bold text-gray-700">IPL 数値記録</Label>
-                <Input 
-                  type="number" 
-                  id="handpiece_ipl_count" 
-                  name="handpiece_ipl_count" 
-                  placeholder="例: 10500"
-                  value={handpieceIpl}
-                  onChange={(e) => setHandpieceIpl(e.target.value)}
-                  className="h-11 bg-white font-medium text-lg"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="handpiece_shr_count" className="font-bold text-gray-700">SHR 数値記録</Label>
-                <Input 
-                  type="number" 
-                  id="handpiece_shr_count" 
-                  name="handpiece_shr_count" 
-                  placeholder="例: 22000"
-                  value={handpieceShr}
-                  onChange={(e) => setHandpieceShr(e.target.value)}
-                  className="h-11 bg-white font-medium text-lg"
-                />
+                <div className="flex items-center gap-2">
+                  <Label htmlFor="handpiece_shr_count" className="text-xs font-bold text-gray-600 shrink-0">SHR数値</Label>
+                  <Input 
+                    type="number" 
+                    id="handpiece_shr_count" 
+                    name="handpiece_shr_count" 
+                    placeholder="例: 22000"
+                    value={handpieceShr}
+                    onChange={(e) => setHandpieceShr(e.target.value)}
+                    className="h-9 bg-white font-bold text-sm rounded-lg flex-1"
+                  />
+                </div>
               </div>
             </div>
           </div>
 
-          <div className="space-y-5">
-            <h3 className="font-bold text-xl border-l-4 border-gray-600 pl-2 text-gray-800">メモと次回予約</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 bg-gray-50 p-5 rounded-xl border">
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-y-2">
-                  <Label htmlFor="next_reservation_date" className="font-bold text-gray-700 whitespace-nowrap">次回予約日</Label>
-                  <label className="flex items-center gap-1.5 cursor-pointer group bg-white px-2 py-1 rounded-md border shadow-sm">
-                    <input 
-                      type="checkbox" 
-                      name="is_next_reservation_line" 
-                      defaultChecked={treatment.is_next_reservation_line}
-                      className="w-4 h-4 rounded border-gray-300 text-[#06C755] focus:ring-[#06C755]"
-                    />
-                    <span className="text-[10px] sm:text-xs font-bold text-[#06C755] flex items-center gap-0.5">
-                      <MessageCircle className="w-3 h-3 fill-current" />
-                      LINEで予約
-                    </span>
-                  </label>
-                </div>
+          {/* メモと次回予約（コンパクト版） */}
+          <div className="space-y-2.5">
+            <h3 className="font-bold text-sm sm:text-base border-l-4 border-gray-600 pl-2 text-gray-800">
+              メモと次回予約
+            </h3>
+            <div className="bg-gray-50 p-3 rounded-xl border space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <Label htmlFor="next_reservation_date" className="text-xs font-bold text-gray-600 w-16 shrink-0">
+                  次回予約
+                </Label>
                 <Input 
                   type="date" 
                   id="next_reservation_date" 
                   name="next_reservation_date" 
                   value={nextReservationDate}
                   onChange={(e) => setNextReservationDate(e.target.value)}
-                  className="h-11 bg-white font-medium"
+                  className="h-9 bg-white font-bold text-xs rounded-lg flex-1 min-w-[130px]"
                 />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="next_reservation_time" className="font-bold text-gray-700">時間</Label>
                 <Input 
                   type="time" 
                   id="next_reservation_time" 
                   name="next_reservation_time" 
                   value={nextReservationTime}
                   onChange={(e) => setNextReservationTime(e.target.value)}
-                  className="h-11 bg-white font-medium"
+                  className="h-9 w-24 bg-white font-bold text-xs rounded-lg px-2"
+                />
+                <label className="flex items-center gap-1 cursor-pointer bg-white px-2.5 h-9 rounded-lg border shadow-xs shrink-0">
+                  <input 
+                    type="checkbox" 
+                    name="is_next_reservation_line" 
+                    defaultChecked={treatment.is_next_reservation_line}
+                    className="w-3.5 h-3.5 rounded border-gray-300 text-[#06C755] focus:ring-[#06C755]"
+                  />
+                  <span className="text-[11px] font-bold text-[#06C755] flex items-center gap-0.5">
+                    <MessageCircle className="w-3 h-3 fill-current" />
+                    LINE
+                  </span>
+                </label>
+              </div>
+
+              <div>
+                <input type="hidden" name="campaign_for_notes" value={selectedCampaign} />
+                <input type="hidden" name="has_shaving" value={hasShaving ? "true" : ""} />
+                <input type="hidden" name="has_anesthesia" value={hasAnesthesia ? "true" : ""} />
+                <Textarea 
+                  id="notes" 
+                  name="notes" 
+                  placeholder="特記事項・肌状態・次回の出力予定など"
+                  value={notesText}
+                  onChange={(e) => setNotesText(e.target.value)}
+                  className="min-h-20 text-sm p-2.5 bg-white border-gray-200 rounded-lg shadow-xs"
                 />
               </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="notes" className="font-bold text-gray-700">特記事項・肌状態など</Label>
-              <input type="hidden" name="campaign_for_notes" value={selectedCampaign} />
-              <input type="hidden" name="has_shaving" value={hasShaving ? "true" : ""} />
-              <input type="hidden" name="has_anesthesia" value={hasAnesthesia ? "true" : ""} />
-              <Textarea 
-                id="notes" 
-                name="notes" 
-                placeholder="次回の出力予定や赤みの状態などを入力"
-                value={notesText}
-                onChange={(e) => setNotesText(e.target.value)}
-                className="min-h-32 text-base p-4 border-gray-300 shadow-sm"
-              />
             </div>
           </div>
           
