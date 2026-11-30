@@ -104,14 +104,17 @@ export async function saveTreatmentDetails(
   
   // 契約の作成または更新
   if (payment_status === '本日一括支払い' && new_selected_set) {
-    if (current.contract_id) {
+    let activeContractId = current.contract_id;
+    const contractDate = visit_date || current.visit_date;
+
+    if (activeContractId) {
        // 既存の契約を更新（二重作成防止）
        await supabase.from("contracts").update({
          course_name: new_selected_set,
          installments: parseInt(new_set_installments, 10) || 1,
          total_amount: parseInt(payment_amountStr, 10) || 0,
          payment_type: payment_method || '未定'
-       }).eq("id", current.contract_id);
+       }).eq("id", activeContractId);
     } else {
        // 新規契約を作成（契約日は来店日に合わせる）
        const { data: newContract, error: contractError } = await supabase
@@ -122,10 +125,24 @@ export async function saveTreatmentDetails(
            total_amount: parseInt(payment_amountStr, 10) || 0,
            installments: parseInt(new_set_installments, 10) || 1,
            payment_type: payment_method || '未定',
-           created_at: visit_date || current.visit_date // 来店日を契約日とする
+           created_at: contractDate // 来店日を契約日とする
          })
          .select().single();
-       if (!contractError && newContract) updateData.contract_id = newContract.id;
+       if (!contractError && newContract) {
+         activeContractId = newContract.id;
+         updateData.contract_id = newContract.id;
+       }
+    }
+
+    // 過去の日付のカルテを後から「本日一括支払い」に修正した場合、その日以降の未紐付けカルテ（一括支払い済み・今後の予約）にも自動でこの契約を紐付ける
+    if (activeContractId && contractDate) {
+      await supabase
+        .from("treatments")
+        .update({ contract_id: activeContractId })
+        .eq("customer_id", current.customer_id)
+        .gte("visit_date", contractDate)
+        .is("contract_id", null)
+        .or("payment_status.eq.一括支払い済み,payment_status.is.null");
     }
   } else if (
     (payment_status === '一括支払い済み' || (status === 'キャンセル' && cancellation_feeStr === 'consume')) &&
