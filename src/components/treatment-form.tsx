@@ -1510,108 +1510,101 @@ export default function TreatmentForm({
           </button>
         </div>
 
-        {/* 出力結果サマリー（入力済み・予定部位のみをコンパクトに表示） */}
-        <div className="space-y-3 pt-4">
-          <div className="flex items-center justify-between pb-1.5 border-b">
-            <h3 className="text-sm sm:text-base font-bold text-gray-800 flex items-center gap-1.5">
+        {/* 出力結果サマリー（全21部位・余白を極力減らしたコンパクトグリッド） */}
+        <div className="space-y-2.5 pt-3">
+          <div className="flex items-center justify-between pb-1 border-b">
+            <h3 className="text-sm font-bold text-gray-800 flex items-center gap-1.5">
               <Activity className="w-4 h-4 text-[var(--salon-purple)]" />
               現在の入力状況
-              {Object.keys(details).filter(p => (details[p]?.power_level || "").trim() !== "").length > 0 && (
-                <Badge variant="secondary" className="text-[10px] font-black bg-[var(--salon-purple)]/10 text-[var(--salon-purple)] border-0">
-                  {Object.keys(details).filter(p => (details[p]?.power_level || "").trim() !== "").length}箇所
-                </Badge>
-              )}
             </h3>
-            {Object.keys(details).length > 0 && (
-              <Button 
-                type="button"
-                variant="ghost" 
-                size="sm" 
-                onClick={clearAllDetails}
-                className="h-7 px-2 text-xs font-bold text-gray-400 hover:text-red-500 hover:bg-red-50"
-              >
-                <Trash2 className="w-3.5 h-3.5 mr-1" />
-                すべてクリア
-              </Button>
-            )}
+            <Button 
+              type="button"
+              variant="ghost" 
+              size="sm" 
+              onClick={clearAllDetails}
+              className="h-6 px-2 text-[11px] font-bold text-gray-400 hover:text-red-500 hover:bg-red-50"
+            >
+              <Trash2 className="w-3 h-3 mr-1" />
+              すべてクリア
+            </Button>
           </div>
-
-          {(() => {
-            const activeParts = GRID_PARTS.filter((part) => {
-              const data = details[part];
-              const hasData = !!data && (data.power_level || "").trim() !== "";
-              const isBooked = bookedArray.includes(part);
-              return hasData || isBooked;
-            });
-
-            if (activeParts.length === 0) {
-              return (
-                <div className="py-4 px-3 bg-gray-50 rounded-xl border border-dashed border-gray-200 text-center text-xs font-bold text-gray-400">
-                  上の出力表から部位を選んで「表に反映する」を押すと、ここに表示されます
-                </div>
-              );
-            }
-
+          {TABLE_GROUPS.map((group, groupIdx) => {
+            const groupLabels = ["フェイス", "ボディ", "デリケート"];
             return (
-              <div className="flex flex-wrap gap-2">
-                {activeParts.map((part) => {
-                  const data = details[part];
-                  const hasData = !!data && (data.power_level || "").trim() !== "";
+              <div key={groupIdx} className="space-y-1">
+                <div className="flex items-center gap-1.5">
+                  <div className="h-3 w-1 bg-gray-300 rounded-full" />
+                  <h4 className="text-[11px] font-bold text-gray-500">{groupLabels[groupIdx]}</h4>
+                </div>
+                
+                <div className="grid grid-cols-5 sm:grid-cols-6 gap-1">
+                  {group.map((part) => {
+                    const data = details[part];
+                    const hasData = !!data && data.power_level !== "";
+                    const isBooked = bookedArray.includes(part);
 
-                  return (
-                    <div
-                      key={part}
-                      onClick={() => togglePart(part)}
-                      className={cn(
-                        "group relative inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 border transition-all cursor-pointer select-none",
-                        hasData
-                          ? "bg-[var(--salon-purple)]/[0.06] border-[var(--salon-purple)]/30 shadow-xs hover:bg-[var(--salon-purple)]/10"
-                          : "bg-red-50 border-red-200 hover:bg-red-100/60"
-                      )}
-                    >
-                      <span
+                    return (
+                      <div
+                        key={part}
+                        onClick={() => togglePart(part)}
                         className={cn(
-                          "text-xs font-black",
-                          hasData ? "text-gray-800" : "text-red-600"
+                          "relative flex flex-col items-center justify-center border rounded-md px-1 py-1 transition-all h-11 cursor-pointer select-none",
+                          hasData 
+                            ? "bg-[var(--salon-purple)]/5 border-[var(--salon-purple)]/30 ring-1 ring-[var(--salon-purple)]/20" 
+                            : isBooked
+                            ? "bg-red-50 border-red-200 ring-1 ring-red-100"
+                            : "bg-gray-50/80 border-gray-200/80"
                         )}
                       >
-                        {part}
-                      </span>
+                        {/* 個別クリアボタン */}
+                        {hasData && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              clearPartDetail(part);
+                            }}
+                            className="absolute -top-1 -right-1 w-4 h-4 bg-white border border-gray-200 rounded-full flex items-center justify-center text-gray-400 hover:text-red-500 shadow-xs z-10"
+                          >
+                            <X className="w-2.5 h-2.5" />
+                          </button>
+                        )}
 
-                      {hasData ? (
-                        <span className="inline-flex items-baseline gap-1 bg-white px-1.5 py-0.5 rounded border border-[var(--salon-purple)]/20">
-                          <span className="text-[10px] font-black text-[var(--salon-purple)]/80">
-                            {data.machine_type}
-                          </span>
-                          <span className="text-sm font-black text-[var(--salon-purple)] leading-none">
-                            {data.power_level}
-                          </span>
+                        <span className={cn(
+                          "text-[10px] font-bold text-center leading-none truncate max-w-full",
+                          hasData ? "text-[var(--salon-purple)]" : isBooked ? "text-red-500" : "text-gray-400"
+                        )}>
+                          {part}
                         </span>
-                      ) : (
-                        <span className="text-[10px] font-black text-red-500 bg-white/80 px-1.5 py-0.5 rounded border border-red-200">
-                          未入力
-                        </span>
-                      )}
+                        
+                        <div className="mt-1 flex items-baseline justify-center gap-0.5 w-full leading-none">
+                          {hasData ? (
+                            <>
+                              <span className="text-[8px] font-bold text-[var(--salon-purple)]/70 uppercase">
+                                {data.machine_type}
+                              </span>
+                              <span className="text-xs sm:text-sm font-black text-[var(--salon-purple)]">
+                                {data.power_level}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="text-[9px] font-bold text-gray-300">
+                              {isBooked ? <span className="text-red-400 font-black">未</span> : "-"}
+                            </span>
+                          )}
+                        </div>
 
-                      {hasData && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            clearPartDetail(part);
-                          }}
-                          className="ml-0.5 text-gray-400 hover:text-red-500 transition-colors p-0.5 rounded-full hover:bg-white"
-                          title="削除"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
+                        {/* 予約済みバッジ */}
+                        {isBooked && !hasData && (
+                          <div className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 bg-red-500 rounded-full border border-white" />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             );
-          })()}
+          })}
         </div>
 
         {/* 画像アップロードセクション (入力モード) */}
