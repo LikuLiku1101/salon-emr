@@ -47,6 +47,7 @@ export async function saveTreatmentDetails(
   const handpiece_shr_countStr = formData.get("handpiece_shr_count") as string;
   const staff_id = formData.get("staff_id") as string;
   const visit_date = formData.get("visit_date") as string;
+  const visit_countStr = formData.get("visit_count") as string;
   const is_next_reservation_line = formData.get("is_next_reservation_line") === "on";
   const status = formData.get("status") as string;
   const cancellation_feeStr = formData.get("cancellation_fee") as string;
@@ -67,6 +68,12 @@ export async function saveTreatmentDetails(
   if (notes !== null) updateData.notes = notes;
   if (reserved_content !== null) updateData.reserved_content = reserved_content;
   if (visit_date) updateData.visit_date = visit_date;
+  if (visit_countStr) {
+    const parsedVisitCount = parseInt(visit_countStr, 10);
+    if (!isNaN(parsedVisitCount) && parsedVisitCount > 0) {
+      updateData.visit_count = parsedVisitCount;
+    }
+  }
   if (next_reservation_date) updateData.next_reservation_date = next_reservation_date;
   if (next_reservation_time) updateData.next_reservation_time = next_reservation_time;
   
@@ -148,7 +155,8 @@ export async function saveTreatmentDetails(
       .maybeSingle();
 
     if (!existing) {
-      const nextVisitCount = (current.visit_count || 1) + 1;
+      const baseVisitCount = updateData.visit_count || current.visit_count || 1;
+      const nextVisitCount = baseVisitCount + 1;
       const { data: nextTreatment } = await supabase.from("treatments").insert({
         customer_id: current.customer_id,
         visit_date: next_reservation_date,

@@ -211,7 +211,10 @@ export default function TreatmentForm({
   const [newSelectedSet, setNewSelectedSet] = useState<string>("");
   const [newSetInstallments, setNewSetInstallments] = useState<string>("3"); // 3, 6, 12
 
-  // 次回予約・メモの状態（紙カルテAI読み取りでも反映できるようにControlled化）
+  // 次回予約・メモ・来店回数の状態（紙カルテAI読み取りでも反映できるようにControlled化）
+  const [visitCount, setVisitCount] = useState<string>(
+    (treatment.visit_count || visitInfo.totalVisitsCount || 1).toString()
+  );
   const [nextReservationDate, setNextReservationDate] = useState<string>(treatment.next_reservation_date || "");
   const [nextReservationTime, setNextReservationTime] = useState<string>(treatment.next_reservation_time ? treatment.next_reservation_time.substring(0, 5) : "");
   const [notesText, setNotesText] = useState<string>(stripMeta(treatment.notes));
@@ -653,7 +656,10 @@ export default function TreatmentForm({
         setIsAmountManuallyEdited(true); // 紙に手書きされた金額を最優先で固定
       }
 
-      // 5. ハンドピース数値の反映
+      // 5. 来店回数・ハンドピース数値の反映
+      if (d.visit_count !== null && d.visit_count !== undefined) {
+        setVisitCount(String(d.visit_count));
+      }
       if (d.handpiece_ipl_count !== null && d.handpiece_ipl_count !== undefined) {
         setHandpieceIpl(String(d.handpiece_ipl_count));
       }
@@ -806,7 +812,7 @@ export default function TreatmentForm({
               <div className="flex flex-wrap gap-2 text-[11px] font-bold">
                 <span className="bg-white border border-[var(--salon-teal)]/20 text-[var(--salon-teal-dark)] px-2.5 py-1 rounded-lg flex items-center gap-1 shadow-sm">
                   <Activity className="w-3 h-3" />
-                  来店: {visitInfo.totalVisitsCount}回目
+                  来店: {visitCount || visitInfo.totalVisitsCount}回目
                 </span>
                 {visitInfo.lastVisitDate && (
                   <Link 
@@ -1611,6 +1617,35 @@ export default function TreatmentForm({
                   ))}
                 </div>
                 <input type="hidden" name="payment_method" value={paymentMethod} />
+              </div>
+
+              {/* 来店状況（都度・通算の何回目か） */}
+              <div className="space-y-2 col-span-1 md:col-span-2 pt-2 border-t mt-2">
+                <Label htmlFor="visit_count" className="font-bold text-gray-700">
+                  来店状況（都度・来店回数）
+                </Label>
+                <div className="flex items-center gap-3">
+                  <span className="text-sm font-bold text-gray-600 shrink-0">
+                    {paymentStatus === "都度" ? "都度" : "来店"}
+                  </span>
+                  <div className="relative w-32">
+                    <Input
+                      type="number"
+                      min={1}
+                      id="visit_count"
+                      name="visit_count"
+                      value={visitCount}
+                      onChange={(e) => setVisitCount(e.target.value)}
+                      className="h-11 bg-white font-black text-lg text-center pr-10"
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-gray-500">
+                      回目
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-bold text-gray-400">
+                    ※紙の施術シート「都度 〇 回目」と連動します
+                  </span>
+                </div>
               </div>
 
               {/* === 下段：支払金額とセット選択（本日一括時のみ） === */}

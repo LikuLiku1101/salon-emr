@@ -33,7 +33,8 @@ const SYSTEM_PROMPT = `あなたは脱毛サロン「SHINE」の紙の「施術�
   - 「せたペイ」に丸 → "せたぺい"
 - payment_amount: 「¥」の横に書かれた手書きの金額（カンマや円を除いた半角数字のみの整数、例: 8940）。書かれていなければ null。
 
-【ハンドピース・メモ・次回予約の読み取りルール】
+【ハンドピース・来店回数・メモ・次回予約の読み取りルール】
+- visit_count: 「来店状況」欄の「都度 [ 〇 ] 回目」（または一括・モニターの分子「[ 〇 ] / 〇回」）に手書きされた来店回数の整数（例: 8）。空欄なら null。
 - handpiece_ipl_count: 右下の「ハンドピース IPL」のマスに書かれた数値（整数、例: 9290）。空欄なら null。
 - handpiece_shr_count: 右下の「ハンドピース SHR」のマスに書かれた数値（整数）。空欄なら null。
 - notes: 左下の「施術メモ」枠内に手書きされた文章（改行を含めてそのままテキスト化）。右下の「次回 〇月〇日 〇時〇分〜」の部分は除外してください。空欄なら null。
@@ -45,6 +46,7 @@ const SYSTEM_PROMPT = `あなたは脱毛サロン「SHINE」の紙の「施術�
 必ず以下のJSONオブジェクトのみを返してください：
 {
   "visit_date": string | null,
+  "visit_count": number | null,
   "booked_course": string | null,
   "booked_points": string[],
   "details": [
