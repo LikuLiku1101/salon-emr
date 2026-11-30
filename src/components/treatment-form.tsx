@@ -1510,104 +1510,108 @@ export default function TreatmentForm({
           </button>
         </div>
 
-        {/* 出力結果サマリー（モバイル対応グリッド） */}
-        <div className="space-y-6 pt-6">
-          <div className="flex items-center justify-between pb-2 border-b">
-            <h3 className="text-lg font-bold text-gray-800 flex items-center gap-2">
-              <Activity className="w-5 h-5 text-[var(--salon-purple)]" />
+        {/* 出力結果サマリー（入力済み・予定部位のみをコンパクトに表示） */}
+        <div className="space-y-3 pt-4">
+          <div className="flex items-center justify-between pb-1.5 border-b">
+            <h3 className="text-sm sm:text-base font-bold text-gray-800 flex items-center gap-1.5">
+              <Activity className="w-4 h-4 text-[var(--salon-purple)]" />
               現在の入力状況
+              {Object.keys(details).filter(p => (details[p]?.power_level || "").trim() !== "").length > 0 && (
+                <Badge variant="secondary" className="text-[10px] font-black bg-[var(--salon-purple)]/10 text-[var(--salon-purple)] border-0">
+                  {Object.keys(details).filter(p => (details[p]?.power_level || "").trim() !== "").length}箇所
+                </Badge>
+              )}
             </h3>
-            <Button 
-              type="button"
-              variant="ghost" 
-              size="sm" 
-              onClick={clearAllDetails}
-              className="text-xs font-bold text-gray-400 hover:text-red-500 hover:bg-red-50"
-            >
-              <Trash2 className="w-3.5 h-3.5 mr-1" />
-              すべてクリア
-            </Button>
+            {Object.keys(details).length > 0 && (
+              <Button 
+                type="button"
+                variant="ghost" 
+                size="sm" 
+                onClick={clearAllDetails}
+                className="h-7 px-2 text-xs font-bold text-gray-400 hover:text-red-500 hover:bg-red-50"
+              >
+                <Trash2 className="w-3.5 h-3.5 mr-1" />
+                すべてクリア
+              </Button>
+            )}
           </div>
-          {TABLE_GROUPS.map((group, groupIdx) => {
-            const groupLabels = ["フェイス", "ボディ", "デリケート"];
-            return (
-              <div key={groupIdx} className="space-y-2">
-                <div className="flex items-center gap-2">
-                  <div className="h-4 w-1 bg-gray-300 rounded-full" />
-                  <h4 className="text-sm font-bold text-gray-500 uppercase tracking-wider">{groupLabels[groupIdx]} エリア</h4>
-                </div>
-                
-                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2">
-                  {group.map((part) => {
-                    const data = details[part];
-                    const hasData = !!data && data.power_level !== "";
-                    const isBooked = bookedArray.includes(part);
 
-                    return (
-                      <div
-                        key={part}
+          {(() => {
+            const activeParts = GRID_PARTS.filter((part) => {
+              const data = details[part];
+              const hasData = !!data && (data.power_level || "").trim() !== "";
+              const isBooked = bookedArray.includes(part);
+              return hasData || isBooked;
+            });
+
+            if (activeParts.length === 0) {
+              return (
+                <div className="py-4 px-3 bg-gray-50 rounded-xl border border-dashed border-gray-200 text-center text-xs font-bold text-gray-400">
+                  上の出力表から部位を選んで「表に反映する」を押すと、ここに表示されます
+                </div>
+              );
+            }
+
+            return (
+              <div className="flex flex-wrap gap-2">
+                {activeParts.map((part) => {
+                  const data = details[part];
+                  const hasData = !!data && (data.power_level || "").trim() !== "";
+
+                  return (
+                    <div
+                      key={part}
+                      onClick={() => togglePart(part)}
+                      className={cn(
+                        "group relative inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 border transition-all cursor-pointer select-none",
+                        hasData
+                          ? "bg-[var(--salon-purple)]/[0.06] border-[var(--salon-purple)]/30 shadow-xs hover:bg-[var(--salon-purple)]/10"
+                          : "bg-red-50 border-red-200 hover:bg-red-100/60"
+                      )}
+                    >
+                      <span
                         className={cn(
-                          "relative flex flex-col items-center justify-between border rounded-lg p-2 transition-all h-16 sm:h-20",
-                          hasData 
-                            ? "bg-[var(--salon-purple)]/5 border-[var(--salon-purple)]/30 ring-1 ring-[var(--salon-purple)]/20 shadow-sm" 
-                            : isBooked
-                            ? "bg-red-50 border-red-200 ring-1 ring-red-100 animate-pulse-subtle"
-                            : "bg-gray-50 border-gray-200"
+                          "text-xs font-black",
+                          hasData ? "text-gray-800" : "text-red-600"
                         )}
                       >
-                        {/* 個別クリアボタン */}
-                        {hasData && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              clearPartDetail(part);
-                            }}
-                            className="absolute -top-1.5 -right-1.5 w-5 h-5 bg-white border border-gray-200 rounded-full flex items-center justify-center text-gray-400 hover:text-red-500 shadow-sm z-10"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        )}
+                        {part}
+                      </span>
 
-                        <span className={cn(
-                          "text-[9px] sm:text-xs font-bold text-center leading-tight mb-1",
-                          hasData ? "text-[var(--salon-purple)]" : isBooked ? "text-red-500" : "text-gray-400"
-                        )}>
-                          {part}
+                      {hasData ? (
+                        <span className="inline-flex items-baseline gap-1 bg-white px-1.5 py-0.5 rounded border border-[var(--salon-purple)]/20">
+                          <span className="text-[10px] font-black text-[var(--salon-purple)]/80">
+                            {data.machine_type}
+                          </span>
+                          <span className="text-sm font-black text-[var(--salon-purple)] leading-none">
+                            {data.power_level}
+                          </span>
                         </span>
-                        
-                        <div className="flex-1 flex flex-col items-center justify-center w-full">
-                          {hasData ? (
-                            <div className="flex flex-col items-center">
-                              <span className="text-[8px] sm:text-[9px] font-bold text-[var(--salon-purple)]/70 uppercase">
-                                {data.machine_type}
-                              </span>
-                              <span className="text-sm sm:text-lg font-black text-[var(--salon-purple)] leading-none">
-                                {data.power_level}
-                              </span>
-                            </div>
-                          ) : (
-                            <div className="flex flex-col items-center opacity-30">
-                              {isBooked ? (
-                                <span className="text-[8px] sm:text-[10px] font-black text-red-400">未入力</span>
-                              ) : (
-                                <Zap className="w-3 h-3 sm:w-4 sm:h-4 text-gray-300" />
-                              )}
-                            </div>
-                          )}
-                        </div>
+                      ) : (
+                        <span className="text-[10px] font-black text-red-500 bg-white/80 px-1.5 py-0.5 rounded border border-red-200">
+                          未入力
+                        </span>
+                      )}
 
-                        {/* 予約済みバッジ */}
-                        {isBooked && !hasData && (
-                          <div className="absolute -top-1 -right-1 w-2 h-2 bg-red-500 rounded-full border border-white" />
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                      {hasData && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            clearPartDetail(part);
+                          }}
+                          className="ml-0.5 text-gray-400 hover:text-red-500 transition-colors p-0.5 rounded-full hover:bg-white"
+                          title="削除"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             );
-          })}
+          })()}
         </div>
 
         {/* 画像アップロードセクション (入力モード) */}
