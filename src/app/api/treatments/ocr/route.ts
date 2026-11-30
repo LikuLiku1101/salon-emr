@@ -88,48 +88,60 @@ export async function POST(request: Request) {
       );
     }
 
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                { text: SYSTEM_PROMPT },
-                {
-                  inline_data: {
-                    mime_type: mimeType || "image/jpeg",
-                    data: imageBase64,
-                  },
-                },
-              ],
-            },
-          ],
-          generationConfig: {
-            responseMimeType: "application/json",
-            temperature: 0.1,
-          },
-        }),
-      }
-    );
+    const MODELS = [
+      "gemini-3.6-flash",
+      "gemini-3.8-flash",
+      "gemini-3.5-flash",
+      "gemini-flash-latest",
+    ];
 
-    if (!response.ok) {
-      const errText = await response.text();
-      console.error("Gemini API Error:", errText);
-      return NextResponse.json(
-        { success: false, error: `AI読み取りエラー (${response.status})` },
-        { status: 500 }
+    let rawText: string | null = null;
+    let lastErrorStatus = 500;
+    let lastErrorText = "";
+
+    for (const modelName of MODELS) {
+      const response = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: SYSTEM_PROMPT },
+                  {
+                    inline_data: {
+                      mime_type: mimeType || "image/jpeg",
+                      data: imageBase64,
+                    },
+                  },
+                ],
+              },
+            ],
+            generationConfig: {
+              responseMimeType: "application/json",
+              temperature: 0.1,
+            },
+          }),
+        }
       );
+
+      if (response.ok) {
+        const result = await response.json();
+        rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text || null;
+        if (rawText) break;
+      } else {
+        lastErrorStatus = response.status;
+        lastErrorText = await response.text();
+        console.warn(`Gemini model ${modelName} failed (${response.status}), trying next...`);
+      }
     }
 
-    const result = await response.json();
-    const rawText = result?.candidates?.[0]?.content?.parts?.[0]?.text;
-
     if (!rawText) {
+      console.error("All Gemini models failed:", lastErrorText);
       return NextResponse.json(
-        { success: false, error: "AIから読み取り結果を取得できませんでした" },
+        { success: false, error: `AI読み取りエラー (${lastErrorStatus})` },
         { status: 500 }
       );
     }
