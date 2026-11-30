@@ -67,13 +67,27 @@ export default async function DashboardPage({
   const firstDay = `${currentYear}-${mm}-01`;
   const lastDay = new Date(currentYear, currentMonth, 0).toISOString().split('T')[0];
 
-  // 1. 今月の全カルテ (売上が0のものも含む。出勤日数の計算用)
-  const { data: allTreatments } = await supabase
-    .from("treatments")
-    .select("id, payment_amount, payment_status, status, cancellation_fee, visit_date, reserved_content, staff(name), customers(name, gender), contracts(total_amount, installments, course_name), treatment_details(body_part)")
-    .gte("visit_date", firstDay)
-    .lte("visit_date", lastDay)
-    .order("visit_date", { ascending: true });
+  // 1. 今月の全カルテと全契約情報を並列取得 (contract_id未紐付けの一括消化カルテでも顧客の契約から単価を算出できるようにする)
+  const [{ data: allTreatments }, { data: allContracts }] = await Promise.all([
+    supabase
+      .from("treatments")
+      .select("id, customer_id, contract_id, payment_amount, payment_status, status, cancellation_fee, visit_date, reserved_content, staff(name), customers(name, gender), contracts(total_amount, installments, course_name), treatment_details(body_part)")
+      .gte("visit_date", firstDay)
+      .lte("visit_date", lastDay)
+      .order("visit_date", { ascending: true }),
+    supabase
+      .from("contracts")
+      .select("id, customer_id, total_amount, installments, course_name, created_at")
+      .order("created_at", { ascending: false })
+  ]);
+
+  // 顧客ごとの最新契約マップを作成（フォールバック用）
+  const latestContractByCustomer: Record<string, any> = {};
+  allContracts?.forEach(c => {
+    if (!latestContractByCustomer[c.customer_id]) {
+      latestContractByCustomer[c.customer_id] = c;
+    }
+  });
 
   const staffSales: Record<string, number> = {};
   const staffWorkDays: Record<string, Set<string>> = {};
@@ -82,17 +96,21 @@ export default async function DashboardPage({
   const today = new Date().toISOString().split('T')[0];
 
   allTreatments?.forEach(t => {
-    // 支払い1回分の金額を計算（コース一括払いの場合は 総額÷回数）
-    // @ts-ignore
-    const contractTotal = t.contracts?.total_amount || 0;
-    // @ts-ignore
-    const contractInstallments = t.contracts?.installments || 1;
+    // 紐付いている契約、またはその顧客の契約を取得
+    const linkedContract = Array.isArray(t.contracts) ? t.contracts[0] : (t.contracts as any);
+    const activeContract = linkedContract || latestContractByCustomer[t.customer_id];
+    if (!t.contracts && activeContract) {
+      (t as any).contracts = activeContract;
+    }
+
+    const contractTotal = activeContract?.total_amount || 0;
+    const contractInstallments = activeContract?.installments || 1;
     
     let amount = t.status === 'キャンセル'
       ? ((t as any).cancellation_fee || 0)
       : (t.payment_amount || 0);
     
-    // 一括支払い済みの0円カルテの場合、コース単価を歩合・売上計算用に適用（キャンセル時は除く）
+    // 一括支払い（本日一括・一括支払い済み）の場合、コース単価（契約金額÷回数）を歩合・売上計算に適用
     if (t.status !== 'キャンセル' && contractTotal > 0 && contractInstallments > 1 && (t.payment_status || '').includes('一括')) {
       amount = Math.floor(contractTotal / contractInstallments);
     }
@@ -151,7 +169,12 @@ export default async function DashboardPage({
   if (allTreatments) {
     for (const res of (allTreatments as any[])) {
       const gender = Array.isArray(res.customers) ? res.customers[0]?.gender : (res.customers as any)?.gender;
-      res.projectedAmount = calculateEstimatedPrice(res.reserved_content, gender);
+      const activeContract = Array.isArray(res.contracts) ? res.contracts[0] : res.contracts;
+      if (activeContract?.total_amount > 0 && activeContract?.installments > 1) {
+        res.projectedAmount = Math.floor(activeContract.total_amount / activeContract.installments);
+      } else {
+        res.projectedAmount = calculateEstimatedPrice(res.reserved_content, gender);
+      }
 
       if (res.visit_date && res.visit_date >= searchStartDay) {
         const staffName = Array.isArray(res.staff) ? res.staff[0]?.name : (res.staff as any)?.name || "担当不明";

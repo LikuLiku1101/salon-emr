@@ -303,7 +303,12 @@ export default function TreatmentForm({
   // ----- 金額の自動計算ロジック -----
   const isFemale = treatment.customers?.gender === '女性';
   // 手動で金額が変更されたかどうかをトラッキング（自動計算を上書きさせないため）
-  const [isAmountManuallyEdited, setIsAmountManuallyEdited] = useState(treatment.payment_amount !== null && treatment.payment_amount !== undefined);
+  // ※「一括支払い済み」で過去に0円で保存されてしまっていた場合は、自動計算で「契約総額÷回数」を上書き表示できるように false とする
+  const [isAmountManuallyEdited, setIsAmountManuallyEdited] = useState(
+    treatment.payment_amount !== null &&
+    treatment.payment_amount !== undefined &&
+    !(treatment.payment_status === '一括支払い済み' && treatment.payment_amount === 0)
+  );
 
 
   // 初期の部位ごとの出力データ

@@ -134,24 +134,45 @@ export async function saveTreatmentDetails(
        }
     }
 
-    // 過去の日付のカルテを後から「本日一括支払い」に修正した場合、その日以降の未紐付けカルテ（一括支払い済み・今後の予約）にも自動でこの契約を紐付ける
+    // 過去の日付のカルテを後から「本日一括支払い」に修正した場合、その日以降の未紐付けカルテ（一括支払い済み・今後の予約）にも自動でこの契約と1回単価を紐付ける
     if (activeContractId && contractDate) {
+      const totalAmt = parseInt(payment_amountStr, 10) || 0;
+      const instCount = parseInt(new_set_installments, 10) || 1;
+      const perVisitAmt = instCount > 0 ? Math.floor(totalAmt / instCount) : 0;
+
+      await supabase
+        .from("treatments")
+        .update({
+          contract_id: activeContractId,
+          ...(perVisitAmt > 0 ? { payment_amount: perVisitAmt } : {}),
+        })
+        .eq("customer_id", current.customer_id)
+        .gte("visit_date", contractDate)
+        .eq("payment_status", "一括支払い済み")
+        .or("contract_id.is.null,payment_amount.eq.0,payment_amount.is.null");
+
       await supabase
         .from("treatments")
         .update({ contract_id: activeContractId })
         .eq("customer_id", current.customer_id)
         .gte("visit_date", contractDate)
         .is("contract_id", null)
-        .or("payment_status.eq.一括支払い済み,payment_status.is.null");
+        .is("payment_status", null);
     }
   } else if (
     (payment_status === '一括支払い済み' || (status === 'キャンセル' && cancellation_feeStr === 'consume')) &&
     !current.contract_id
   ) {
-    // 最新の契約に紐付ける
+    // 最新の契約に紐付ける（支払金額が0や空の場合は契約の1回単価も自動セット）
     const { data: latestContract } = await supabase
-      .from("contracts").select("id").eq("customer_id", current.customer_id).order("created_at", { ascending: false }).limit(1).single();
-    if (latestContract) updateData.contract_id = latestContract.id;
+      .from("contracts").select("id, total_amount, installments").eq("customer_id", current.customer_id).order("created_at", { ascending: false }).limit(1).single();
+    if (latestContract) {
+      updateData.contract_id = latestContract.id;
+      if (payment_status === '一括支払い済み' && (!updateData.payment_amount || updateData.payment_amount === 0)) {
+        const perVisit = Math.floor((latestContract.total_amount || 0) / (latestContract.installments || 1));
+        if (perVisit > 0) updateData.payment_amount = perVisit;
+      }
+    }
   }
 
   const visit_time = formData.get("visit_time") as string;
