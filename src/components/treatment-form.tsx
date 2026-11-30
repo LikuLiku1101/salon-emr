@@ -35,7 +35,9 @@ import {
   ChevronRight,
   ChevronLeft,
   Calendar,
-  Clock
+  Clock,
+  Sparkles,
+  Loader2
 } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
 import {
@@ -208,6 +210,12 @@ export default function TreatmentForm({
   // 新規：本日一括支払い時のセット契約情報
   const [newSelectedSet, setNewSelectedSet] = useState<string>("");
   const [newSetInstallments, setNewSetInstallments] = useState<string>("3"); // 3, 6, 12
+
+  // 次回予約・メモの状態（紙カルテAI読み取りでも反映できるようにControlled化）
+  const [nextReservationDate, setNextReservationDate] = useState<string>(treatment.next_reservation_date || "");
+  const [nextReservationTime, setNextReservationTime] = useState<string>(treatment.next_reservation_time ? treatment.next_reservation_time.substring(0, 5) : "");
+  const [notesText, setNotesText] = useState<string>(stripMeta(treatment.notes));
+  const [isScanningSheet, setIsScanningSheet] = useState<boolean>(false);
 
   // 表示モードの切り替え
   const [isEditMode, setIsEditMode] = useState(
@@ -508,6 +516,179 @@ export default function TreatmentForm({
       toast.error("画像のアップロードに失敗しました");
     } finally {
       setIsUploading(false);
+    }
+  };
+
+  // スマホ写真を圧縮してBase64化するヘルパー（高速通信＆ペイロード上限対策）
+  const compressImageToBase64 = (file: File): Promise<{ base64: string; mimeType: string }> => {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const img = new window.Image();
+        img.onload = () => {
+          const MAX_SIZE = 1600;
+          let width = img.width;
+          let height = img.height;
+          if (width > height && width > MAX_SIZE) {
+            height = Math.round((height * MAX_SIZE) / width);
+            width = MAX_SIZE;
+          } else if (height >= width && height > MAX_SIZE) {
+            width = Math.round((width * MAX_SIZE) / height);
+            height = MAX_SIZE;
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) {
+            reject(new Error("Canvas context error"));
+            return;
+          }
+          ctx.drawImage(img, 0, 0, width, height);
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+          const base64 = dataUrl.split(",")[1];
+          resolve({ base64, mimeType: "image/jpeg" });
+        };
+        img.onerror = reject;
+        img.src = event.target?.result as string;
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  };
+
+  // 紙の施術シート写真をAIで読み取って各項目へ自動反映＋施術写真にも添付
+  const handlePaperSheetScan = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setIsScanningSheet(true);
+    try {
+      // 1. まず画像を圧縮してAI解析とStorage保存を並列実行
+      const { base64, mimeType } = await compressImageToBase64(file);
+
+      const fileExt = file.name.split(".").pop() || "jpg";
+      const fileName = `${treatment.id}/sheet-${Date.now()}.${fileExt}`;
+
+      const [ocrRes, uploadRes] = await Promise.all([
+        fetch("/api/treatments/ocr", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ imageBase64: base64, mimeType }),
+        }).then((r) => r.json()),
+        supabaseBrowser.storage.from("treatment-images").upload(fileName, file),
+      ]);
+
+      // 原本写真も施術写真リストに追加
+      if (uploadRes.data?.path) {
+        setImagePaths((prev) => [...prev, uploadRes.data.path]);
+      }
+
+      if (!ocrRes.success) {
+        toast.error(ocrRes.error || "紙カルテの読み取りに失敗しました");
+        return;
+      }
+
+      const d = ocrRes.data;
+
+      // 2. コース・ポイントの反映
+      if (d.booked_course && COURSES[d.booked_course]) {
+        setBookedCourse(d.booked_course);
+      }
+      if (Array.isArray(d.booked_points) && d.booked_points.length > 0) {
+        const validPoints = d.booked_points.filter((p: string) => GRID_PARTS.includes(p));
+        if (validPoints.length > 0) {
+          setBookedPoints(validPoints);
+        }
+      }
+
+      // 3. 出力表（details）の反映
+      if (Array.isArray(d.details) && d.details.length > 0) {
+        setDetails((prev) => {
+          const next = { ...prev };
+          d.details.forEach((item: any) => {
+            let part = item.body_part;
+            if (part === "口回り" || part === "鼻下") part = "口周り";
+            if (part === "わき") part = "脇";
+            if (part === "おなか") part = "お腹";
+            if (part === "足首先") part = "足首から先";
+
+            if (GRID_PARTS.includes(part) && item.power_level) {
+              next[part] = {
+                machine_type: item.machine_type === "SHR" ? "SHR" : "IPL",
+                power_level: String(item.power_level),
+              };
+            }
+          });
+          return next;
+        });
+
+        // もしコース・ポイントに丸が無く、出力表だけに数字が書かれていた場合はポイントを自動セット
+        if (!d.booked_course && (!d.booked_points || d.booked_points.length === 0)) {
+          const filledParts = d.details
+            .map((item: any) => {
+              let part = item.body_part;
+              if (part === "口回り" || part === "鼻下") part = "口周り";
+              if (part === "わき") part = "脇";
+              if (part === "おなか") part = "お腹";
+              if (part === "足首先") part = "足首から先";
+              return part;
+            })
+            .filter((p: string) => GRID_PARTS.includes(p));
+          if (filledParts.length > 0) {
+            setBookedPoints(Array.from(new Set(filledParts)));
+          }
+        }
+      }
+
+      // 4. 支払い状況・方法・金額の反映
+      if (d.payment_status) {
+        setPaymentStatus(d.payment_status);
+      }
+      if (d.payment_method) {
+        setPaymentMethod(d.payment_method);
+      }
+      if (d.payment_amount !== null && d.payment_amount !== undefined) {
+        setPaymentAmount(String(d.payment_amount));
+        setIsAmountManuallyEdited(true); // 紙に手書きされた金額を最優先で固定
+      }
+
+      // 5. ハンドピース数値の反映
+      if (d.handpiece_ipl_count !== null && d.handpiece_ipl_count !== undefined) {
+        setHandpieceIpl(String(d.handpiece_ipl_count));
+      }
+      if (d.handpiece_shr_count !== null && d.handpiece_shr_count !== undefined) {
+        setHandpieceShr(String(d.handpiece_shr_count));
+      }
+
+      // 6. 施術メモの反映
+      if (d.notes) {
+        setNotesText((prev) => (prev ? `${prev}\n${d.notes}` : d.notes));
+      }
+
+      // 7. 次回予約日時（年をまたぐ12月→1月なども自動判定）の反映
+      if (d.next_reservation_month && d.next_reservation_day) {
+        const baseDate = currentVisitDate ? new Date(currentVisitDate) : new Date();
+        let targetYear = baseDate.getFullYear();
+        const baseMonth = baseDate.getMonth() + 1;
+        if (d.next_reservation_month < baseMonth) {
+          targetYear += 1;
+        }
+        const mm = String(d.next_reservation_month).padStart(2, "0");
+        const dd = String(d.next_reservation_day).padStart(2, "0");
+        setNextReservationDate(`${targetYear}-${mm}-${dd}`);
+      }
+      if (d.next_reservation_time) {
+        setNextReservationTime(d.next_reservation_time);
+      }
+
+      toast.success("紙の施術シートから自動入力しました！内容をご確認ください✨");
+    } catch (error) {
+      console.error("Paper sheet scan error:", error);
+      toast.error("画像の読み取り中にエラーが発生しました");
+    } finally {
+      setIsScanningSheet(false);
+      e.target.value = "";
     }
   };
 
@@ -1006,6 +1187,52 @@ export default function TreatmentForm({
         ) : (
           /* ================== 入力モード (Edit/Input Mode) ================== */
           <>
+            {/* 紙の施術シート写真をAIで自動読み取りするボタン */}
+            <div className="bg-gradient-to-r from-[var(--salon-purple)]/10 via-purple-50 to-[var(--salon-teal)]/10 border-2 border-[var(--salon-purple)]/30 rounded-2xl p-4 sm:p-5 shadow-sm">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="bg-[var(--salon-purple)] text-white text-[10px] font-black px-2 py-0.5 rounded-full flex items-center gap-1">
+                      <Sparkles className="w-3 h-3" />
+                      AI自動入力
+                    </span>
+                    <h3 className="text-sm sm:text-base font-black text-gray-900">
+                      紙の施術シートから自動反映
+                    </h3>
+                  </div>
+                  <p className="text-xs font-bold text-gray-500">
+                    記入した紙カルテの写真を撮影・選択すると、出力表・金額・ハンドピース・メモ・次回予約を自動入力します。
+                  </p>
+                </div>
+
+                <label
+                  className={cn(
+                    "inline-flex items-center justify-center gap-2 px-5 h-12 rounded-xl font-black text-sm text-white bg-[var(--salon-purple)] hover:bg-[var(--salon-purple)]/90 shadow-md transition-all cursor-pointer shrink-0 active:scale-95",
+                    isScanningSheet && "opacity-60 pointer-events-none"
+                  )}
+                >
+                  {isScanningSheet ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      紙カルテを解析中...
+                    </>
+                  ) : (
+                    <>
+                      <Camera className="w-4 h-4" />
+                      写真を撮って自動入力
+                    </>
+                  )}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    disabled={isScanningSheet}
+                    onChange={handlePaperSheetScan}
+                  />
+                </label>
+              </div>
+            </div>
+
             {/* コース/ポイント選択領域（アコーディオン） */}
         <Accordion className="w-full space-y-4">
           
@@ -1555,7 +1782,8 @@ export default function TreatmentForm({
                   type="date" 
                   id="next_reservation_date" 
                   name="next_reservation_date" 
-                  defaultValue={treatment.next_reservation_date || ""}
+                  value={nextReservationDate}
+                  onChange={(e) => setNextReservationDate(e.target.value)}
                   className="h-11 bg-white font-medium"
                 />
               </div>
@@ -1565,7 +1793,8 @@ export default function TreatmentForm({
                   type="time" 
                   id="next_reservation_time" 
                   name="next_reservation_time" 
-                  defaultValue={treatment.next_reservation_time || ""}
+                  value={nextReservationTime}
+                  onChange={(e) => setNextReservationTime(e.target.value)}
                   className="h-11 bg-white font-medium"
                 />
               </div>
@@ -1580,7 +1809,8 @@ export default function TreatmentForm({
                 id="notes" 
                 name="notes" 
                 placeholder="次回の出力予定や赤みの状態などを入力"
-                defaultValue={stripMeta(treatment.notes)}
+                value={notesText}
+                onChange={(e) => setNotesText(e.target.value)}
                 className="min-h-32 text-base p-4 border-gray-300 shadow-sm"
               />
             </div>
