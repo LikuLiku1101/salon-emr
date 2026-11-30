@@ -30,8 +30,12 @@ export async function saveTreatmentDetails(
   const campaign_for_notes = formData.get("campaign_for_notes") as string;
   const has_shaving = formData.get("has_shaving") === "true";
   const has_anesthesia = formData.get("has_anesthesia") === "true";
+  const pinset_minutes = formData.get("pinset_minutes") as string;
 
   let prefixes = [];
+  if (pinset_minutes === "20" || pinset_minutes === "40") {
+    prefixes.push(`[ピンセット脱毛: ${pinset_minutes}分]`);
+  }
   if (campaign_for_notes) prefixes.push(`[キャンペーン: ${campaign_for_notes}]`);
   if (has_shaving) prefixes.push(`[オプション: 剃毛]`);
   if (has_anesthesia) prefixes.push(`[オプション: 麻酔]`);

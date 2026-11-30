@@ -92,11 +92,13 @@ const COURSES: Record<string, string[]> = {
 const POWERS = Array.from({ length: 50 }, (_, i) => (i + 1).toString());
 
 // ----- キャンペーン定義 -----
+const PINSET_MONITOR_CAMPAIGN = "ピンセットモニター / 20分4,000円";
 const CAMPAIGNS: Record<string, number> = {
   "周年キャンペーン / 全身15,000円": 15000,
   "スポットキャンペーン / 全身19,800円": 19800,
   "髭脱毛キャンペーン / フェイスセット9,800円": 9800,
-  "全身モニター / 全身15,000円": 15000
+  "全身モニター / 全身15,000円": 15000,
+  [PINSET_MONITOR_CAMPAIGN]: 4000
 };
 
 // ----- 料金定義 -----
@@ -144,12 +146,25 @@ const extractOptions = (notes: string | null) => {
   };
 };
 
+const extractPinset = (notes: string | null, reservedContent: string | null): "" | "20" | "40" => {
+  if (notes) {
+    if (notes.includes('[ピンセット脱毛: 40分]') || notes.includes('ピンセット脱毛(40分)')) return "40";
+    if (notes.includes('[ピンセット脱毛: 20分]') || notes.includes('ピンセット脱毛(20分)')) return "20";
+  }
+  if (reservedContent) {
+    if (reservedContent.includes('ピンセット脱毛(40分)') || reservedContent.includes('ピンセット40分')) return "40";
+    if (reservedContent.includes('ピンセット脱毛(20分)') || reservedContent.includes('ピンセット20分') || reservedContent.includes('ピンセット脱毛')) return "20";
+  }
+  return "";
+};
+
 const stripMeta = (notes: string | null) => {
   if (!notes) return "";
   return notes
     .replace(/\[キャンペーン:\s*(.*?)\]\n?/g, "")
     .replace(/\[オプション:\s*剃毛\]\n?/g, "")
     .replace(/\[オプション:\s*麻酔\]\n?/g, "")
+    .replace(/\[ピンセット脱毛:\s*(20|40)分\]\n?/g, "")
     .trim();
 };
 
@@ -168,21 +183,29 @@ export default function TreatmentForm({
 }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   
-  // キャンペーン・オプションの状態
+  // キャンペーン・オプション・ピンセット脱毛の状態
   const [selectedCampaign, setSelectedCampaign] = useState<string>(extractCampaign(treatment.notes));
   const initialOptions = extractOptions(treatment.notes);
   const [hasShaving, setHasShaving] = useState(initialOptions.shaving);
   const [hasAnesthesia, setHasAnesthesia] = useState(initialOptions.anesthesia);
+  const [pinsetMinutes, setPinsetMinutes] = useState<"" | "20" | "40">(
+    extractPinset(treatment.notes, treatment.reserved_content)
+  );
 
-  // 予約時の内容（reserved_content）から、部位リストを復元
+  // 予約時の内容（reserved_content）から、部位リストを復元（ピンセット表記は除外）
+  const rawReservedItems = treatment.reserved_content
+    ? treatment.reserved_content
+        .split("、")
+        .filter((item: string) => item && !item.startsWith("ピンセット"))
+    : [];
+  const initialCourseItem = rawReservedItems.find((item: string) => COURSES[item]) || null;
+  const initialPointItems = rawReservedItems.filter((item: string) => !COURSES[item] && GRID_PARTS.includes(item));
+
   const predictedParts: string[] = [];
-  if (treatment.reserved_content) {
-    if (COURSES[treatment.reserved_content]) {
-      predictedParts.push(...COURSES[treatment.reserved_content]);
-    } else {
-      predictedParts.push(...treatment.reserved_content.split("、"));
-    }
+  if (initialCourseItem) {
+    predictedParts.push(...COURSES[initialCourseItem]);
   }
+  predictedParts.push(...initialPointItems);
 
   const [selectedParts, setSelectedParts] = useState<string[]>(
     treatmentDetails.length > 0 
@@ -296,19 +319,17 @@ export default function TreatmentForm({
   const [details, setDetails] = useState<Record<string, Omit<TreatmentDetail, 'body_part'>>>(initialDetailsState);
 
   // 予約時の内容から、コースまたは部位を初期化
-  const [bookedCourse, setBookedCourse] = useState<string | null>(
-    COURSES[treatment.reserved_content] ? treatment.reserved_content : null
-  );
-  const [bookedPoints, setBookedPoints] = useState<string[]>(
-    COURSES[treatment.reserved_content] ? [] : (treatment.reserved_content ? treatment.reserved_content.split("、") : [])
-  );
+  const [bookedCourse, setBookedCourse] = useState<string | null>(initialCourseItem);
+  const [bookedPoints, setBookedPoints] = useState<string[]>(initialPointItems);
 
   useEffect(() => {
     let baseTotal = 0;
-    
-    // 0. キャンペーンが選択されている場合、最優先でその金額を適用
-    if (selectedCampaign && CAMPAIGNS[selectedCampaign]) {
-       baseTotal = CAMPAIGNS[selectedCampaign];
+    const isPinsetMonitor = selectedCampaign === PINSET_MONITOR_CAMPAIGN;
+    const isFixedLightCampaign = !!(selectedCampaign && !isPinsetMonitor && CAMPAIGNS[selectedCampaign]);
+
+    // 1. 光脱毛（コース / ポイント / 出力表）の料金計算
+    if (isFixedLightCampaign) {
+      baseTotal = CAMPAIGNS[selectedCampaign];
     } else {
       // 「一括支払い済み」の場合、既に支払った契約総額÷回数の1回あたり金額（＋コース外の追加ポイントがあれば加算）
       if (paymentStatus === '一括支払い済み') {
@@ -319,7 +340,6 @@ export default function TreatmentForm({
         if (contractTotal > 0 && contractInst > 0) {
           perVisitAmount = Math.floor(contractTotal / contractInst);
         } else if (bookedCourse && visitInfo.contractInstallments) {
-          // 万が一 total_amount が未記録の場合はコース料金表から算出
           const fallbackTotal = SET_PRICING[bookedCourse]?.[String(visitInfo.contractInstallments)] || 0;
           perVisitAmount = Math.floor(fallbackTotal / visitInfo.contractInstallments);
         }
@@ -337,7 +357,7 @@ export default function TreatmentForm({
 
         baseTotal = perVisitAmount + extraPointsTotal;
       }
-      // 1. 本日一括支払いの場合（セット料金を加算）
+      // 本日一括支払いの場合（セット料金を加算）
       else if (paymentStatus === '本日一括支払い') {
         const targetSet = newSelectedSet || bookedCourse || "";
         if (targetSet && newSetInstallments) {
@@ -345,7 +365,7 @@ export default function TreatmentForm({
           baseTotal += setPrice;
         }
       } 
-      // 2. 都度払い（または支払い状況が未選択）の場合：コース料金（1回分）＋コース外の追加ポイント料金（どちらも未選択なら出力表の入力部位から計算）
+      // 都度払い（または支払い状況が未選択）の場合：コース料金（1回分）＋コース外の追加ポイント料金（どちらも未選択なら出力表の入力部位から計算）
       else {
         const courseParts = bookedCourse ? (COURSES[bookedCourse] || []) : [];
         if (bookedCourse) {
@@ -369,13 +389,21 @@ export default function TreatmentForm({
         }
       }
 
-      // 3. 女性割引（10%オフ）※端数切り捨て（一括支払い済みの契約単価は既に割引後のため除外）
+      // 女性割引（10%オフ）※端数切り捨て（一括支払い済みの契約単価は既に割引後のため除外）
       if (isFemale && baseTotal > 0 && paymentStatus !== '一括支払い済み') {
         baseTotal = Math.floor(baseTotal * 0.9);
       }
     }
 
-    // 4. オプション加算
+    // 2. ピンセット脱毛の料金加算（20分=6,000円 / 40分=12,000円、ピンセットモニター選択時は20分=4,000円 / 40分=8,000円）
+    const effectivePinsetMinutes = pinsetMinutes || (isPinsetMonitor ? "20" : "");
+    if (effectivePinsetMinutes) {
+      const unitPrice = isPinsetMonitor ? 4000 : 6000;
+      const units = effectivePinsetMinutes === "40" ? 2 : 1;
+      baseTotal += unitPrice * units;
+    }
+
+    // 3. オプション加算
     if (hasShaving) baseTotal += 1500;
     if (hasAnesthesia) baseTotal += 2200;
 
@@ -383,7 +411,7 @@ export default function TreatmentForm({
     if (!isAmountManuallyEdited) {
       setPaymentAmount(baseTotal.toString());
     }
-  }, [paymentStatus, newSelectedSet, newSetInstallments, bookedCourse, bookedPoints, details, isFemale, isAmountManuallyEdited, selectedCampaign, hasShaving, hasAnesthesia, visitInfo.contractTotalAmount, visitInfo.contractInstallments]);
+  }, [paymentStatus, newSelectedSet, newSetInstallments, bookedCourse, bookedPoints, details, isFemale, isAmountManuallyEdited, selectedCampaign, hasShaving, hasAnesthesia, pinsetMinutes, visitInfo.contractTotalAmount, visitInfo.contractInstallments]);
 
   const [visitTime, setVisitTime] = useState(treatment.visit_time ? treatment.visit_time.substring(0, 5) : "");
 
@@ -1051,6 +1079,14 @@ export default function TreatmentForm({
                   <span>照射記録サマリー</span>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  {pinsetMinutes && (
+                    <div className="bg-[var(--salon-magenta)]/5 border border-[var(--salon-magenta)]/30 rounded-lg px-3 py-2 flex flex-col items-center min-w-[110px]">
+                      <span className="text-[10px] font-bold text-[var(--salon-magenta)]">ピンセット脱毛</span>
+                      <div className="flex items-baseline gap-1">
+                        <span className="text-lg font-black text-[var(--salon-magenta)]">{pinsetMinutes}分</span>
+                      </div>
+                    </div>
+                  )}
                   {treatmentDetails.length > 0 ? (
                     treatmentDetails.map((d, idx) => (
                       <div key={idx} className="bg-gray-50 border rounded-lg px-3 py-2 flex flex-col items-center min-w-[80px]">
@@ -1062,7 +1098,7 @@ export default function TreatmentForm({
                       </div>
                     ))
                   ) : (
-                    <p className="text-sm text-gray-400 italic">記録がありません</p>
+                    !pinsetMinutes && <p className="text-sm text-gray-400 italic">記録がありません</p>
                   )}
                 </div>
               </div>
@@ -1239,13 +1275,18 @@ export default function TreatmentForm({
               </div>
             </div>
 
-            {/* コース/ポイント選択領域（アコーディオン） */}
+            {/* コース/ポイント/ピンセット脱毛 選択領域（アコーディオン） */}
         <Accordion className="w-full space-y-4">
           
           {/* コースエリア */}
           <AccordionItem value="course" className="border rounded-md px-1 bg-white shadow-sm overflow-hidden">
             <AccordionTrigger className="px-3 hover:no-underline [&[data-state=open]]:border-b [&[data-state=open]]:mb-2">
-              <h3 className="text-lg font-bold border-l-4 border-[var(--salon-purple)] pl-2 text-gray-800">コースを選ぶ</h3>
+              <div className="flex items-center gap-2">
+                <h3 className="text-lg font-bold border-l-4 border-[var(--salon-purple)] pl-2 text-gray-800">コースを選ぶ</h3>
+                {bookedCourse && (
+                  <Badge className="bg-[var(--salon-teal-dark)] text-white font-bold text-xs">{bookedCourse}</Badge>
+                )}
+              </div>
             </AccordionTrigger>
             <AccordionContent className="px-3 pb-4">
               <div className="flex flex-wrap gap-x-3 gap-y-3 justify-start">
@@ -1271,7 +1312,14 @@ export default function TreatmentForm({
           {/* ポイントエリア */}
           <AccordionItem value="point" className="border rounded-md px-1 bg-[var(--salon-teal)]/5 shadow-sm overflow-hidden">
             <AccordionTrigger className="px-3 hover:no-underline [&[data-state=open]]:border-b [&[data-state=open]]:mb-2">
-              <h3 className="text-lg font-bold border-l-4 border-[var(--salon-yellow)] pl-2 text-gray-800">ポイントを選ぶ</h3>
+              <div className="flex items-center gap-2">
+                <h3 className="text-lg font-bold border-l-4 border-[var(--salon-yellow)] pl-2 text-gray-800">ポイントを選ぶ</h3>
+                {bookedPoints.length > 0 && (
+                  <Badge variant="outline" className="border-[var(--salon-teal-dark)] text-[var(--salon-teal-dark)] bg-white font-bold text-xs">
+                    {bookedPoints.length}箇所選択中
+                  </Badge>
+                )}
+              </div>
             </AccordionTrigger>
             <AccordionContent className="px-3 pb-4">
               <div className="flex flex-col gap-3 justify-start items-start">
@@ -1298,6 +1346,66 @@ export default function TreatmentForm({
             </AccordionContent>
           </AccordionItem>
         </Accordion>
+
+        {/* ピンセット脱毛（光脱毛との併用も単体もワンタップで選択可能） */}
+        <div className="border rounded-md p-3.5 bg-white shadow-sm space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h3 className="text-lg font-bold border-l-4 border-[var(--salon-magenta)] pl-2 text-gray-800">
+                ピンセット脱毛
+              </h3>
+              <span className="text-xs font-bold text-gray-400">
+                ※光脱毛（コース・ポイント）との併用も可能
+              </span>
+            </div>
+            {selectedCampaign === PINSET_MONITOR_CAMPAIGN && (
+              <Badge className="bg-[var(--salon-magenta)]/10 text-[var(--salon-magenta)] border border-[var(--salon-magenta)]/30 font-bold text-xs">
+                モニター料金適用中 (20分 4,000円)
+              </Badge>
+            )}
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5">
+            {([
+              { value: "", label: "なし", priceLabel: "¥0" },
+              {
+                value: "20",
+                label: "20分",
+                priceLabel: selectedCampaign === PINSET_MONITOR_CAMPAIGN ? "¥4,000 (モニター)" : "¥6,000",
+              },
+              {
+                value: "40",
+                label: "40分",
+                priceLabel: selectedCampaign === PINSET_MONITOR_CAMPAIGN ? "¥8,000 (モニター)" : "¥12,000",
+              },
+            ] as const).map((opt) => {
+              const isSelected = pinsetMinutes === opt.value;
+              return (
+                <button
+                  key={opt.label}
+                  type="button"
+                  onClick={() => {
+                    setPinsetMinutes(opt.value);
+                    setIsAmountManuallyEdited(false);
+                  }}
+                  className={cn(
+                    "py-2.5 px-3 rounded-md border font-bold transition-all active:scale-95 flex flex-col items-center justify-center gap-0.5 shadow-sm",
+                    isSelected
+                      ? opt.value === ""
+                        ? "bg-gray-700 text-white border-gray-700"
+                        : "bg-[var(--salon-magenta)] text-white border-[var(--salon-magenta)] shadow-md"
+                      : "bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100"
+                  )}
+                >
+                  <span className="text-sm font-black">{opt.label}</span>
+                  <span className={cn("text-[11px] font-bold", isSelected ? "text-white/90" : "text-gray-400")}>
+                    {opt.priceLabel}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
         {/* 出力表ラベル */}
         <div className="flex items-end gap-3 mt-10">
@@ -1555,10 +1663,15 @@ export default function TreatmentForm({
           <input type="hidden" name="visit_date" value={currentVisitDate} />
           <input type="hidden" name="visit_time" value={visitTime} />
           <input type="hidden" name="staff_id" value={staffId} />
+          <input type="hidden" name="pinset_minutes" value={pinsetMinutes} />
           <input 
             type="hidden" 
             name="reserved_content" 
-            value={bookedCourse ? (bookedPoints.length > 0 ? `${bookedCourse}、${bookedPoints.join('、')}` : bookedCourse) : bookedPoints.join('、')} 
+            value={[
+              ...(bookedCourse ? [bookedCourse] : []),
+              ...bookedPoints,
+              ...(pinsetMinutes ? [`ピンセット脱毛(${pinsetMinutes}分)`] : []),
+            ].join('、')} 
           />
 
           
@@ -1699,6 +1812,9 @@ export default function TreatmentForm({
                     onChange={(e) => {
                       const val = e.target.value;
                       setSelectedCampaign(val);
+                      if (val === PINSET_MONITOR_CAMPAIGN && !pinsetMinutes) {
+                        setPinsetMinutes("20");
+                      }
                       setIsAmountManuallyEdited(false); // 再計算を許可
                     }}
                     className="h-11 w-full bg-white border border-gray-200 rounded-md text-sm font-black text-gray-800 px-3 outline-none focus:ring-2 focus:ring-[var(--salon-purple)]/20 transition-all cursor-pointer hover:border-[var(--salon-purple)]/30 appearance-none shadow-sm"

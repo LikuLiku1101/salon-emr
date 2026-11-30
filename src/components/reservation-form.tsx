@@ -40,6 +40,7 @@ export default function ReservationForm({
   const [selectedCustomerId, setSelectedCustomerId] = useState(initialCustomerId || "");
   const [selectedCourse, setSelectedCourse] = useState("");
   const [selectedPoints, setSelectedPoints] = useState<string[]>([]);
+  const [pinsetMinutes, setPinsetMinutes] = useState<"" | "20" | "40">("");
 
   const today = new Date().toISOString().split("T")[0];
 
@@ -309,11 +310,48 @@ export default function ReservationForm({
                 </div>
               )}
 
+              {/* ピンセット脱毛（単体でも光脱毛との併用でも選択可） */}
+              <div className="pt-2 space-y-2">
+                <Label className="text-xs font-bold text-gray-600">
+                  ピンセット脱毛（併用または単体）
+                </Label>
+                <div className="grid grid-cols-3 gap-2">
+                  {([
+                    { value: "", label: "なし" },
+                    { value: "20", label: "20分 (¥6,000)" },
+                    { value: "40", label: "40分 (¥12,000)" },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => setPinsetMinutes(opt.value)}
+                      className={cn(
+                        "h-10 rounded-xl border-2 text-xs font-black transition-all active:scale-95",
+                        pinsetMinutes === opt.value
+                          ? opt.value === ""
+                            ? "bg-gray-700 text-white border-gray-700"
+                            : "bg-[var(--salon-magenta)] text-white border-[var(--salon-magenta)] shadow-sm"
+                          : "bg-white text-gray-500 border-gray-200 hover:bg-gray-50"
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* 実際に送信される値 */}
               <input 
                 type="hidden" 
                 name="reserved_content" 
-                value={selectedCourse === "ポイント施術" ? selectedPoints.join("、") : selectedCourse} 
+                value={[
+                  ...(selectedCourse === "ポイント施術"
+                    ? selectedPoints
+                    : selectedCourse
+                      ? [selectedCourse]
+                      : []),
+                  ...(pinsetMinutes ? [`ピンセット脱毛(${pinsetMinutes}分)`] : []),
+                ].join("、")} 
               />
               <p className="text-[10px] text-gray-400 font-bold italic ml-1">※カレンダー上に表示されます</p>
             </div>

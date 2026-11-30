@@ -18,28 +18,37 @@ const PART_PRICES: Record<string, number> = {
   "肩回り": 3300, "脇": 3300, "乳首": 3300, "ひざ": 3300, "足首から先": 3300,
   "胸": 4980, "お腹": 4980, "もも": 4980, "すね": 4980, "背中": 4980, "お尻": 4980,
   "Vライン": 5500, "Iライン": 5500, "Oライン": 5500, "睾丸": 5500, "陰茎": 5500,
+  "ピンセット脱毛(20分)": 6000,
+  "ピンセット脱毛(40分)": 12000,
 };
 
 function calculateEstimatedPrice(reservedContent: string | null, gender: string | undefined): number {
   if (!reservedContent) return 0;
   
-  let price = 0;
+  let lightPrice = 0;
+  let pinsetPrice = 0;
   if (COURSE_PRICES[reservedContent]) {
-    price = COURSE_PRICES[reservedContent];
+    lightPrice = COURSE_PRICES[reservedContent];
   } else {
     const parts = reservedContent.split('、');
     for (const part of parts) {
-      if (PART_PRICES[part]) {
-        price += PART_PRICES[part];
+      if (part === "ピンセット脱毛(20分)" || part === "ピンセット脱毛") {
+        pinsetPrice += 6000;
+      } else if (part === "ピンセット脱毛(40分)") {
+        pinsetPrice += 12000;
+      } else if (COURSE_PRICES[part]) {
+        lightPrice += COURSE_PRICES[part];
+      } else if (PART_PRICES[part]) {
+        lightPrice += PART_PRICES[part];
       }
     }
   }
 
-  if (gender === '女性') {
-    price = Math.floor(price * 0.9);
+  if (gender === '女性' && lightPrice > 0) {
+    lightPrice = Math.floor(lightPrice * 0.9);
   }
 
-  return price;
+  return lightPrice + pinsetPrice;
 }
 
 export default async function DashboardPage({
