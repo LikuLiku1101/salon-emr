@@ -143,7 +143,8 @@ export default function CustomerList({ customers }: { customers: Customer[] }) {
     let hasActiveContract = false;
     if (displayContract) {
       const usedCount = c.treatments?.filter((t: any) => 
-        t.contract_id === displayContract.id && t.status !== 'キャンセル'
+        t.contract_id === displayContract.id &&
+        (t.status !== 'キャンセル' || (t.notes || '').includes('[キャンセル処理: 一回分消費]'))
       ).length || 0;
       const total = displayContract.installments || 1;
       hasActiveContract = usedCount < total;
@@ -194,7 +195,8 @@ export default function CustomerList({ customers }: { customers: Customer[] }) {
 
     if (displayContract) {
       const usedCount = c.treatments?.filter((t: any) => 
-        t.contract_id === displayContract.id && t.status !== 'キャンセル'
+        t.contract_id === displayContract.id &&
+        (t.status !== 'キャンセル' || (t.notes || '').includes('[キャンセル処理: 一回分消費]'))
       ).length || 0;
       
       const total = displayContract.installments || 1;

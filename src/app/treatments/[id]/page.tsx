@@ -31,7 +31,7 @@ export default async function TreatmentDetailPage({
     { data: nextDayTreatments },
     { data: latestContract }
   ] = await Promise.all([
-    supabase.from("treatments").select("id, contract_id, visit_date, status").eq("customer_id", treatment.customer_id).lte("visit_date", treatment.visit_date).neq("status", "キャンセル").order("visit_date", { ascending: true }),
+    supabase.from("treatments").select("id, contract_id, visit_date, status, notes").eq("customer_id", treatment.customer_id).lte("visit_date", treatment.visit_date).order("visit_date", { ascending: true }),
     supabase.from("treatments").select("id, visit_date").eq("customer_id", treatment.customer_id).lt("visit_date", treatment.visit_date).order("visit_date", { ascending: false }).limit(1).maybeSingle(),
     supabase.from("treatments").select("id, visit_time, created_at").eq("visit_date", treatment.visit_date).order("visit_time", { ascending: true }).order("created_at", { ascending: true }),
     supabase.from("treatments").select("id").lt("visit_date", treatment.visit_date).order("visit_date", { ascending: false }).order("visit_time", { ascending: false }).limit(1),
@@ -41,11 +41,14 @@ export default async function TreatmentDetailPage({
 
   const activeContract = treatment.contracts || latestContract || null;
 
-  const totalVisitsCount = pastTreatments?.length || 1;
+  const totalVisitsCount = pastTreatments?.filter(t => t.status !== "キャンセル").length || 1;
   let contractVisitCount = null;
   const targetContractId = treatment.contract_id || activeContract?.id;
   if (targetContractId && pastTreatments) {
-    contractVisitCount = pastTreatments.filter(t => t.contract_id === targetContractId).length;
+    contractVisitCount = pastTreatments.filter(t =>
+      t.contract_id === targetContractId &&
+      (t.status !== "キャンセル" || (t.notes || "").includes("[キャンセル処理: 一回分消費]"))
+    ).length;
   }
 
   // 前後の施術記録（ページネーション）のIDを計算

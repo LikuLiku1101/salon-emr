@@ -165,6 +165,7 @@ const stripMeta = (notes: string | null) => {
     .replace(/\[オプション:\s*剃毛\]\n?/g, "")
     .replace(/\[オプション:\s*麻酔\]\n?/g, "")
     .replace(/\[ピンセット脱毛:\s*(20|40)分\]\n?/g, "")
+    .replace(/\[キャンセル処理:\s*一回分消費\]\n?/g, "")
     .trim();
 };
 
@@ -228,7 +229,10 @@ export default function TreatmentForm({
   const [handpieceIpl, setHandpieceIpl] = useState<string>(treatment.handpiece_ipl_count?.toString() ?? "");
   const [handpieceShr, setHandpieceShr] = useState<string>(treatment.handpiece_shr_count?.toString() ?? "");
   const [status, setStatus] = useState<string>(treatment.status ?? "通常");
-  const [cancellationFee, setCancellationFee] = useState<string>(treatment.cancellation_fee?.toString() ?? "0");
+  const initialCancelType = (treatment.notes || "").includes("[キャンセル処理: 一回分消費]")
+    ? "consume"
+    : (treatment.cancellation_fee?.toString() ?? "0");
+  const [cancellationFee, setCancellationFee] = useState<string>(initialCancelType);
   
   // 新規：本日一括支払い時のセット契約情報
   const [newSelectedSet, setNewSelectedSet] = useState<string>("");
@@ -947,90 +951,92 @@ export default function TreatmentForm({
               )}
             </div>
           </div>
-        </div>
 
-        {/* 来店ステータス選択 */}
-        <div className="flex flex-col gap-4">
-            <div className="bg-white px-5 py-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
-                <div className="flex items-center gap-2">
-                    <div className={cn(
-                      "w-10 h-10 rounded-full flex items-center justify-center",
-                      status === "キャンセル" ? "bg-red-50 text-red-500" : "bg-[var(--salon-purple)]/10 text-[var(--salon-purple)]"
-                    )}>
-                      <Activity className="w-5 h-5" />
-                    </div>
-                    <div className="flex flex-col">
-                      <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest leading-none mb-1">Status</span>
-                      <span className="font-bold text-gray-700">来店ステータス</span>
-                    </div>
-                </div>
-                <div className="flex bg-gray-50 p-1.5 rounded-xl border border-gray-100 w-full sm:w-auto">
-                    <button 
-                      type="button"
-                      onClick={() => setStatus("通常")}
-                      className={cn(
-                        "flex-1 sm:flex-none sm:px-8 py-2.5 rounded-lg text-xs font-black transition-all shadow-sm",
-                        status === "通常" ? "bg-[var(--salon-purple)] text-white" : "text-gray-400 hover:text-gray-600 bg-transparent shadow-none"
-                      )}
-                    >
-                        通常施術
-                    </button>
-                    <button 
-                      type="button"
-                      onClick={() => setStatus("キャンセル")}
-                      className={cn(
-                        "flex-1 sm:flex-none sm:px-8 py-2.5 rounded-lg text-xs font-black transition-all shadow-sm",
-                        status === "キャンセル" ? "bg-red-500 text-white" : "text-gray-400 hover:text-red-400 bg-transparent shadow-none"
-                      )}
-                    >
-                        キャンセル
-                    </button>
-                </div>
-            </div>
-
-            {status === "キャンセル" && isEditMode && (
-              <div className="bg-red-50 p-6 rounded-xl border-2 border-red-200 space-y-4 animate-in fade-in slide-in-from-top-2 shadow-sm">
-                <div className="flex items-center gap-2 text-red-600 font-bold">
-                    <X className="w-5 h-5" />
-                    キャンセル情報の入力
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                        <Label className="text-xs font-bold text-red-400">キャンセル料 (税込み)</Label>
-                        <div className="relative">
-                            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-red-300 font-bold">¥</span>
-                            <Input 
-                                value={cancellationFee}
-                                onChange={(e) => setCancellationFee(e.target.value)}
-                                className="pl-8 h-12 text-lg font-black text-red-600 border-red-200 focus-visible:ring-red-100 bg-white"
-                                placeholder="0"
-                            />
-                        </div>
-                    </div>
-                </div>
-                <p className="text-[10px] text-red-400 font-medium italic">※キャンセルとして保存され、カレンダーには赤色で残ります。既に次回予約がある場合はそのまま維持されます。</p>
+          {/* キャンセル切り替えボタン（施術日時欄の下に控えめに配置） */}
+          {isEditMode && (
+            <div className="pt-3 border-t border-[var(--salon-purple)]/5 flex flex-col gap-3">
+              <div className="flex justify-end">
+                <Button
+                  type="button"
+                  variant={status === "キャンセル" ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => setStatus(status === "キャンセル" ? "通常" : "キャンセル")}
+                  className={cn(
+                    "font-bold text-xs rounded-xl h-9 px-4 transition-all",
+                    status === "キャンセル"
+                      ? "bg-red-500 hover:bg-red-600 text-white shadow-sm"
+                      : "border-red-200 text-red-500 hover:bg-red-50 bg-white"
+                  )}
+                >
+                  <X className="w-3.5 h-3.5 mr-1" />
+                  {status === "キャンセル" ? "キャンセルを取り消す（通常施術に戻す）" : "この予約をキャンセルにする"}
+                </Button>
               </div>
-            )}
 
-            {status === "キャンセル" && !isEditMode && (
-                <div className="bg-red-50 p-6 rounded-xl border border-red-100 flex items-center justify-between">
-                    <div className="flex items-center gap-4">
-                        <div className="w-12 h-12 rounded-full bg-red-100 flex items-center justify-center text-red-500">
-                            <X className="w-6 h-6" />
-                        </div>
-                        <div>
-                            <h3 className="text-lg font-black text-red-600">この予約はキャンセルされました</h3>
-                            <p className="text-xs text-red-400 font-bold">理由などは備考欄を確認してください</p>
-                        </div>
+              {status === "キャンセル" && (
+                <div className="bg-red-50 p-4 sm:p-5 rounded-xl border-2 border-red-200 space-y-3 animate-in fade-in slide-in-from-top-2 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 text-red-600 font-black text-sm">
+                      <X className="w-4 h-4" />
+                      キャンセル料・消化の選択
                     </div>
-                    {(parseInt(cancellationFee) > 0) && (
-                        <div className="text-right">
-                            <span className="text-[10px] font-bold text-red-400 uppercase">キャンセル料</span>
-                            <div className="text-2xl font-black text-red-600">¥{parseInt(cancellationFee).toLocaleString()}</div>
-                        </div>
-                    )}
+                    <span className="text-[10px] font-bold text-red-400">※タップして選択</span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {([
+                      { value: "0", label: "0円" },
+                      { value: "3000", label: "3,000円" },
+                      { value: "5000", label: "5,000円" },
+                      { value: "consume", label: "一回分消費" },
+                    ] as const).map((opt) => {
+                      const isSelected = cancellationFee === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setCancellationFee(opt.value)}
+                          className={cn(
+                            "py-3 px-2 rounded-xl border-2 font-black text-xs sm:text-sm transition-all active:scale-95 shadow-sm",
+                            isSelected
+                              ? "bg-red-600 text-white border-red-600 shadow-md"
+                              : "bg-white text-red-600 border-red-200 hover:bg-red-100/50"
+                          )}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[10px] text-red-400 font-bold">
+                    ※キャンセルとして保存され、カレンダーには赤色で残ります。「一回分消費」を選ぶとコースの残り回数が1回分消化されます。
+                  </p>
                 </div>
-            )}
+              )}
+            </div>
+          )}
+
+          {/* 閲覧モードでキャンセルの場合の表示 */}
+          {status === "キャンセル" && !isEditMode && (
+            <div className="bg-red-50 p-4 rounded-xl border border-red-200 flex items-center justify-between mt-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-red-100 flex items-center justify-center text-red-500 shrink-0">
+                  <X className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-black text-red-600">この予約はキャンセルされました</h3>
+                  <p className="text-[11px] text-red-400 font-bold">理由などは備考欄を確認してください</p>
+                </div>
+              </div>
+              <div className="text-right shrink-0">
+                <span className="text-[10px] font-bold text-red-400 uppercase block">キャンセル対応</span>
+                <div className="text-lg sm:text-xl font-black text-red-600">
+                  {cancellationFee === "consume"
+                    ? "一回分消費"
+                    : `¥${(parseInt(cancellationFee) || 0).toLocaleString()}`}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {!isEditMode ? (
@@ -1345,67 +1351,72 @@ export default function TreatmentForm({
               </div>
             </AccordionContent>
           </AccordionItem>
+          {/* ピンセット脱毛エリア（基本は閉じた状態・タップで展開） */}
+          <AccordionItem value="pinset" className="border rounded-md px-1 bg-white shadow-sm overflow-hidden">
+            <AccordionTrigger className="px-3 hover:no-underline [&[data-state=open]]:border-b [&[data-state=open]]:mb-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-lg font-bold border-l-4 border-[var(--salon-magenta)] pl-2 text-gray-800">
+                  ピンセット脱毛
+                </h3>
+                {pinsetMinutes && (
+                  <Badge className="bg-[var(--salon-magenta)] text-white font-bold text-xs">
+                    {pinsetMinutes}分 選択中
+                  </Badge>
+                )}
+                {selectedCampaign === PINSET_MONITOR_CAMPAIGN && (
+                  <Badge className="bg-[var(--salon-magenta)]/10 text-[var(--salon-magenta)] border border-[var(--salon-magenta)]/30 font-bold text-xs">
+                    モニター適用 (20分 4,000円)
+                  </Badge>
+                )}
+              </div>
+            </AccordionTrigger>
+            <AccordionContent className="px-3 pb-4 space-y-2.5">
+              <p className="text-xs font-bold text-gray-400">
+                ※光脱毛（コース・ポイント）との併用も可能です
+              </p>
+              <div className="grid grid-cols-3 gap-2.5">
+                {([
+                  { value: "", label: "なし", priceLabel: "¥0" },
+                  {
+                    value: "20",
+                    label: "20分",
+                    priceLabel: selectedCampaign === PINSET_MONITOR_CAMPAIGN ? "¥4,000 (モニター)" : "¥6,000",
+                  },
+                  {
+                    value: "40",
+                    label: "40分",
+                    priceLabel: selectedCampaign === PINSET_MONITOR_CAMPAIGN ? "¥8,000 (モニター)" : "¥12,000",
+                  },
+                ] as const).map((opt) => {
+                  const isSelected = pinsetMinutes === opt.value;
+                  return (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => {
+                        setPinsetMinutes(opt.value);
+                        setIsAmountManuallyEdited(false);
+                      }}
+                      className={cn(
+                        "py-2.5 px-3 rounded-md border font-bold transition-all active:scale-95 flex flex-col items-center justify-center gap-0.5 shadow-sm",
+                        isSelected
+                          ? opt.value === ""
+                            ? "bg-gray-700 text-white border-gray-700"
+                            : "bg-[var(--salon-magenta)] text-white border-[var(--salon-magenta)] shadow-md"
+                          : "bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100"
+                      )}
+                    >
+                      <span className="text-sm font-black">{opt.label}</span>
+                      <span className={cn("text-[11px] font-bold", isSelected ? "text-white/90" : "text-gray-400")}>
+                        {opt.priceLabel}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </AccordionContent>
+          </AccordionItem>
         </Accordion>
-
-        {/* ピンセット脱毛（光脱毛との併用も単体もワンタップで選択可能） */}
-        <div className="border rounded-md p-3.5 bg-white shadow-sm space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <h3 className="text-lg font-bold border-l-4 border-[var(--salon-magenta)] pl-2 text-gray-800">
-                ピンセット脱毛
-              </h3>
-              <span className="text-xs font-bold text-gray-400">
-                ※光脱毛（コース・ポイント）との併用も可能
-              </span>
-            </div>
-            {selectedCampaign === PINSET_MONITOR_CAMPAIGN && (
-              <Badge className="bg-[var(--salon-magenta)]/10 text-[var(--salon-magenta)] border border-[var(--salon-magenta)]/30 font-bold text-xs">
-                モニター料金適用中 (20分 4,000円)
-              </Badge>
-            )}
-          </div>
-
-          <div className="grid grid-cols-3 gap-2.5">
-            {([
-              { value: "", label: "なし", priceLabel: "¥0" },
-              {
-                value: "20",
-                label: "20分",
-                priceLabel: selectedCampaign === PINSET_MONITOR_CAMPAIGN ? "¥4,000 (モニター)" : "¥6,000",
-              },
-              {
-                value: "40",
-                label: "40分",
-                priceLabel: selectedCampaign === PINSET_MONITOR_CAMPAIGN ? "¥8,000 (モニター)" : "¥12,000",
-              },
-            ] as const).map((opt) => {
-              const isSelected = pinsetMinutes === opt.value;
-              return (
-                <button
-                  key={opt.label}
-                  type="button"
-                  onClick={() => {
-                    setPinsetMinutes(opt.value);
-                    setIsAmountManuallyEdited(false);
-                  }}
-                  className={cn(
-                    "py-2.5 px-3 rounded-md border font-bold transition-all active:scale-95 flex flex-col items-center justify-center gap-0.5 shadow-sm",
-                    isSelected
-                      ? opt.value === ""
-                        ? "bg-gray-700 text-white border-gray-700"
-                        : "bg-[var(--salon-magenta)] text-white border-[var(--salon-magenta)] shadow-md"
-                      : "bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100"
-                  )}
-                >
-                  <span className="text-sm font-black">{opt.label}</span>
-                  <span className={cn("text-[11px] font-bold", isSelected ? "text-white/90" : "text-gray-400")}>
-                    {opt.priceLabel}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
 
         {/* 出力表ラベル */}
         <div className="flex items-end gap-3 mt-10">

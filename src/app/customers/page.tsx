@@ -14,7 +14,7 @@ export default async function CustomersPage() {
     .select(`
       id, name, name_kana, gender, line_user_id,
       contracts ( id, course_name, status, installments, created_at ),
-      treatments ( contract_id, status, visit_date, visit_time )
+      treatments ( contract_id, status, visit_date, visit_time, notes )
     `)
     .order("name_kana", { ascending: true });
 

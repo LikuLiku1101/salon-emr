@@ -31,8 +31,13 @@ export async function saveTreatmentDetails(
   const has_shaving = formData.get("has_shaving") === "true";
   const has_anesthesia = formData.get("has_anesthesia") === "true";
   const pinset_minutes = formData.get("pinset_minutes") as string;
+  const status = formData.get("status") as string;
+  const cancellation_feeStr = formData.get("cancellation_fee") as string;
 
   let prefixes = [];
+  if (status === "キャンセル" && cancellation_feeStr === "consume") {
+    prefixes.push(`[キャンセル処理: 一回分消費]`);
+  }
   if (pinset_minutes === "20" || pinset_minutes === "40") {
     prefixes.push(`[ピンセット脱毛: ${pinset_minutes}分]`);
   }
@@ -53,8 +58,6 @@ export async function saveTreatmentDetails(
   const visit_date = formData.get("visit_date") as string;
   const visit_countStr = formData.get("visit_count") as string;
   const is_next_reservation_line = formData.get("is_next_reservation_line") === "on";
-  const status = formData.get("status") as string;
-  const cancellation_feeStr = formData.get("cancellation_fee") as string;
   const new_selected_set = formData.get("new_selected_set") as string;
   const new_set_installments = formData.get("new_set_installments") as string;
   const image_paths_str = formData.get("image_paths") as string;
@@ -90,7 +93,9 @@ export async function saveTreatmentDetails(
   }
   
   if (status) updateData.status = status;
-  if (cancellation_feeStr) updateData.cancellation_fee = parseInt(cancellation_feeStr, 10);
+  if (cancellation_feeStr) {
+    updateData.cancellation_fee = cancellation_feeStr === "consume" ? 0 : (parseInt(cancellation_feeStr, 10) || 0);
+  }
   if (handpiece_ipl_countStr) updateData.handpiece_ipl_count = parseInt(handpiece_ipl_countStr, 10);
   if (handpiece_shr_countStr) updateData.handpiece_shr_count = parseInt(handpiece_shr_countStr, 10);
   updateData.image_paths = image_paths;
@@ -122,7 +127,10 @@ export async function saveTreatmentDetails(
          .select().single();
        if (!contractError && newContract) updateData.contract_id = newContract.id;
     }
-  } else if (payment_status === '一括支払い済み' && !current.contract_id) {
+  } else if (
+    (payment_status === '一括支払い済み' || (status === 'キャンセル' && cancellation_feeStr === 'consume')) &&
+    !current.contract_id
+  ) {
     // 最新の契約に紐付ける
     const { data: latestContract } = await supabase
       .from("contracts").select("id").eq("customer_id", current.customer_id).order("created_at", { ascending: false }).limit(1).single();

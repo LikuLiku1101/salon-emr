@@ -107,9 +107,12 @@ export default async function CustomerDetailPage({
     })
     .sort((a, b) => b.visit_date.localeCompare(a.visit_date) || (b.visit_time || "").localeCompare(a.visit_time || ""));
 
-  // 5. 各契約ごとの利用回数を計算（未来の予約は含めない）
+  // 5. 各契約ごとの利用回数を計算（未来の予約は含めない。キャンセルでも「一回分消費」の場合はカウントに含める）
   const contractUsage = contracts?.map(contract => {
-    const usageCount = pastTreatments.filter(t => t.contract_id === contract.id).length || 0;
+    const usageCount = pastTreatments.filter(t =>
+      t.contract_id === contract.id &&
+      (t.status !== 'キャンセル' || (t.notes || '').includes('[キャンセル処理: 一回分消費]'))
+    ).length || 0;
     const remaining = Math.max(0, (contract.installments || 1) - usageCount);
     return {
       ...contract,

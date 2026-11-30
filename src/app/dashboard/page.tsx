@@ -70,7 +70,7 @@ export default async function DashboardPage({
   // 1. 今月の全カルテ (売上が0のものも含む。出勤日数の計算用)
   const { data: allTreatments } = await supabase
     .from("treatments")
-    .select("id, payment_amount, payment_status, status, visit_date, reserved_content, staff(name), customers(name, gender), contracts(total_amount, installments, course_name), treatment_details(body_part)")
+    .select("id, payment_amount, payment_status, status, cancellation_fee, visit_date, reserved_content, staff(name), customers(name, gender), contracts(total_amount, installments, course_name), treatment_details(body_part)")
     .gte("visit_date", firstDay)
     .lte("visit_date", lastDay)
     .order("visit_date", { ascending: true });
@@ -88,10 +88,12 @@ export default async function DashboardPage({
     // @ts-ignore
     const contractInstallments = t.contracts?.installments || 1;
     
-    let amount = t.payment_amount || 0;
+    let amount = t.status === 'キャンセル'
+      ? ((t as any).cancellation_fee || 0)
+      : (t.payment_amount || 0);
     
-    // 一括支払い済みの0円カルテの場合、コース単価を歩合・売上計算用に適用
-    if (contractTotal > 0 && contractInstallments > 1 && (t.payment_status || '').includes('一括')) {
+    // 一括支払い済みの0円カルテの場合、コース単価を歩合・売上計算用に適用（キャンセル時は除く）
+    if (t.status !== 'キャンセル' && contractTotal > 0 && contractInstallments > 1 && (t.payment_status || '').includes('一括')) {
       amount = Math.floor(contractTotal / contractInstallments);
     }
 
