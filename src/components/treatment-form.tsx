@@ -254,6 +254,7 @@ export default function TreatmentForm({
 
   // 画像関連の状態
   const [imagePaths, setImagePaths] = useState<string[]>(treatment.image_paths ?? []);
+  const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const supabaseBrowser = createClient();
   const [isLineSending, setIsLineSending] = useState(false);
@@ -523,7 +524,45 @@ export default function TreatmentForm({
     });
   };
 
-  // 画像アップロード処理
+  // 画像アップロード処理（アップロード前に自動で軽量圧縮してから保存）
+  const compressImageToBlob = (file: File, maxSize = 1280, quality = 0.82): Promise<Blob> => {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const img = new window.Image();
+        img.onload = () => {
+          let width = img.width;
+          let height = img.height;
+          if (width > height && width > maxSize) {
+            height = Math.round((height * maxSize) / width);
+            width = maxSize;
+          } else if (height >= width && height > maxSize) {
+            width = Math.round((width * maxSize) / height);
+            height = maxSize;
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) {
+            resolve(file);
+            return;
+          }
+          ctx.drawImage(img, 0, 0, width, height);
+          canvas.toBlob(
+            (blob) => resolve(blob || file),
+            "image/jpeg",
+            quality
+          );
+        };
+        img.onerror = () => resolve(file);
+        img.src = event.target?.result as string;
+      };
+      reader.onerror = () => resolve(file);
+      reader.readAsDataURL(file);
+    });
+  };
+
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
@@ -534,12 +573,12 @@ export default function TreatmentForm({
     try {
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
-        const fileExt = file.name.split('.').pop();
-        const fileName = `${treatment.id}/${Date.now()}-${i}.${fileExt}`;
+        const compressedBlob = await compressImageToBlob(file, 1280, 0.82);
+        const fileName = `${treatment.id}/${Date.now()}-${i}.jpg`;
         
         const { data, error } = await supabaseBrowser.storage
           .from('treatment-images')
-          .upload(fileName, file);
+          .upload(fileName, compressedBlob, { contentType: 'image/jpeg' });
 
         if (error) throw error;
         if (data) newPaths.push(data.path);
@@ -1172,21 +1211,24 @@ export default function TreatmentForm({
               </div>
             </div>
             
-            {/* 画像セクション (閲覧モード) */}
+  // 画像セクション (閲覧モード)
             {imagePaths.length > 0 && (
-              <div className="border rounded-xl p-5 bg-white shadow-sm space-y-4">
-                <div className="flex items-center gap-2 text-[var(--salon-purple)] font-black border-b pb-2">
-                  <ImageIcon className="w-5 h-5" />
-                  <span>施術写真</span>
+              <div className="border rounded-xl p-4 bg-white shadow-sm space-y-3">
+                <div className="flex items-center justify-between border-b pb-2">
+                  <div className="flex items-center gap-2 text-[var(--salon-purple)] font-black text-sm">
+                    <ImageIcon className="w-4 h-4" />
+                    <span>施術写真 ({imagePaths.length}枚)</span>
+                  </div>
+                  <span className="text-[10px] font-bold text-gray-400">※タップで拡大表示</span>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+                <div className="flex flex-wrap gap-2.5">
                   {imagePaths.map((path, idx) => (
-                    <div key={idx} className="relative aspect-square rounded-lg overflow-hidden border bg-gray-50 flex items-center justify-center group">
+                    <div key={idx} className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-lg overflow-hidden border bg-gray-50 flex items-center justify-center group shrink-0">
                       <img 
                         src={getPublicUrl(path)} 
                         alt={`施術写真 ${idx + 1}`}
                         className="object-cover w-full h-full cursor-pointer hover:scale-105 transition-transform"
-                        onClick={() => window.open(getPublicUrl(path), '_blank')}
+                        onClick={() => setPreviewImageUrl(getPublicUrl(path))}
                       />
                       <button
                         type="button"
@@ -1208,10 +1250,10 @@ export default function TreatmentForm({
                             toast.success("写真を削除しました");
                           }
                         }}
-                        className="absolute top-1.5 right-1.5 bg-red-500/80 hover:bg-red-600 text-white p-1.5 rounded-full shadow-md z-10 transition-colors"
+                        className="absolute top-1 right-1 bg-red-500/85 hover:bg-red-600 text-white p-1 rounded-full shadow-md z-10 transition-colors"
                         title="画像を削除"
                       >
-                        <X className="w-3.5 h-3.5" />
+                        <X className="w-3 h-3" />
                       </button>
                     </div>
                   ))}
@@ -1607,37 +1649,33 @@ export default function TreatmentForm({
           })}
         </div>
 
-        {/* 画像アップロードセクション (入力モード) */}
-        <div className="space-y-4 pt-10 border-t">
-          <h3 className="font-bold text-xl border-l-4 border-[var(--salon-purple)] pl-2 text-gray-800">施術写真の登録</h3>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
-            {imagePaths.map((path, idx) => (
-              <div key={idx} className="relative aspect-square rounded-lg overflow-hidden border-2 border-gray-100 bg-gray-50 group">
-                <img src={getPublicUrl(path)} alt="preview" className="object-cover w-full h-full" />
-                <button
-                  type="button"
-                  onClick={() => removeImage(path)}
-                  className="absolute top-1.5 right-1.5 bg-red-500 text-white p-1.5 rounded-full transition-all shadow-md z-10"
-                  title="削除"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
-            
-            <label className={cn(
-              "relative aspect-square rounded-lg border-2 border-dashed border-gray-300 bg-gray-50 flex flex-col items-center justify-center cursor-pointer hover:bg-gray-100 transition-colors gap-2",
-              isUploading && "opacity-50 cursor-not-allowed"
-            )}>
+        {/* 画像アップロードセクション (入力モード・コンパクト版) */}
+        <div className="space-y-2.5 pt-4 border-t">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <h3 className="font-bold text-sm sm:text-base border-l-4 border-[var(--salon-purple)] pl-2 text-gray-800">
+                施術写真の登録
+              </h3>
+              {imagePaths.length > 0 && (
+                <span className="text-[10px] font-bold text-gray-400">※サムネイルをタップで拡大</span>
+              )}
+            </div>
+
+            <label
+              className={cn(
+                "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-bold text-gray-700 cursor-pointer shadow-xs transition-all active:scale-95",
+                isUploading && "opacity-50 pointer-events-none"
+              )}
+            >
               {isUploading ? (
-                <div className="flex flex-col items-center gap-2">
-                  <div className="w-5 h-5 border-2 border-[var(--salon-purple)] border-t-transparent rounded-full animate-spin"></div>
-                  <span className="text-[10px] font-bold text-gray-400">UP中...</span>
-                </div>
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--salon-purple)]" />
+                  <span>UP中...</span>
+                </>
               ) : (
                 <>
-                  <Camera className="w-6 h-6 text-gray-400" />
-                  <span className="text-[10px] font-bold text-gray-400">写真を追加</span>
+                  <Camera className="w-3.5 h-3.5 text-[var(--salon-purple)]" />
+                  <span>写真を追加</span>
                 </>
               )}
               <input
@@ -1650,7 +1688,35 @@ export default function TreatmentForm({
               />
             </label>
           </div>
-          <p className="text-[10px] text-gray-400 font-medium italic">※複数枚アップロード、スマホでの撮影も可能です。</p>
+
+          {imagePaths.length > 0 && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {imagePaths.map((path, idx) => (
+                <div
+                  key={idx}
+                  className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-lg overflow-hidden border border-gray-200 bg-gray-50 group shrink-0 shadow-xs"
+                >
+                  <img
+                    src={getPublicUrl(path)}
+                    alt={`施術写真 ${idx + 1}`}
+                    onClick={() => setPreviewImageUrl(getPublicUrl(path))}
+                    className="object-cover w-full h-full cursor-pointer hover:scale-105 transition-transform"
+                  />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removeImage(path);
+                    }}
+                    className="absolute top-1 right-1 bg-red-500/90 hover:bg-red-600 text-white p-1 rounded-full transition-all shadow-sm z-10"
+                    title="削除"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* 次回予約・メモなどのフォーム */}
@@ -2001,6 +2067,29 @@ export default function TreatmentForm({
           </>
         )}
       </div>
+
+      {/* 写真タップ時の全画面拡大モーダル */}
+      {previewImageUrl && (
+        <div
+          className="fixed inset-0 z-[100] bg-black/85 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+          onClick={() => setPreviewImageUrl(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setPreviewImageUrl(null)}
+            className="absolute top-4 right-4 bg-white/15 hover:bg-white/25 text-white rounded-full p-2.5 transition-colors z-10"
+            title="閉じる"
+          >
+            <X className="w-6 h-6" />
+          </button>
+          <img
+            src={previewImageUrl}
+            alt="拡大表示"
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-full max-h-[88vh] object-contain rounded-lg shadow-2xl"
+          />
+        </div>
+      )}
     </div>
   );
 }
