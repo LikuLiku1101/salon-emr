@@ -30,30 +30,45 @@ export async function POST() {
     // K列にあるIDを配列にする（空の場合は空配列）
     const existingIds = existingIdsRes.data.values?.flat().filter(id => id) || [];
 
-    // 4. Supabaseから必要なデータを全て取得 (カルテから支払金額があるものを抽出)
-    const { data: treatments, error: treatmentsError } = await supabase
-      .from('treatments')
-      .select(`
-        id,
-        customer_id,
-        visit_date,
-        visit_count,
-        payment_amount,
-        payment_status,
-        payment_method,
-        reserved_content,
-        customers ( name ),
-        contracts ( course_name, installments, total_amount ),
-        staff ( name )
-      `)
-      .not('payment_status', 'is', null)
-      .gte('visit_date', '2026-05-01')
-      .order('visit_date', { ascending: true });
+    // 4. Supabaseから必要なデータを全て取得 (カルテと全契約情報)
+    const [{ data: treatments, error: treatmentsError }, { data: allContracts }] = await Promise.all([
+      supabase
+        .from('treatments')
+        .select(`
+          id,
+          customer_id,
+          contract_id,
+          visit_date,
+          visit_count,
+          payment_amount,
+          payment_status,
+          payment_method,
+          reserved_content,
+          customers ( name ),
+          contracts ( id, course_name, installments, total_amount ),
+          staff ( name )
+        `)
+        .not('payment_status', 'is', null)
+        .gte('visit_date', '2026-05-01')
+        .order('visit_date', { ascending: true }),
+      supabase
+        .from('contracts')
+        .select('id, customer_id, course_name, installments, total_amount, created_at')
+        .order('created_at', { ascending: false })
+    ]);
 
     if (treatmentsError) throw treatmentsError;
 
+    // 顧客ごとの最新契約マップ（contract_id未紐付け時のフォールバック用）
+    const latestContractByCustomer: Record<string, any> = {};
+    allContracts?.forEach(c => {
+      if (!latestContractByCustomer[c.customer_id]) {
+        latestContractByCustomer[c.customer_id] = c;
+      }
+    });
+
     // 5. まだ同期されていない新しい支払いデータだけを抽出
-    const newPayments = treatments.filter(t => !existingIds.includes(t.id));
+    const newPayments = (treatments || []).filter(t => !existingIds.includes(t.id));
 
     if (newPayments.length === 0) {
       return NextResponse.json({ success: true, count: 0, message: '新しいデータはありませんでした。' });
@@ -65,12 +80,18 @@ export async function POST() {
       const staffName = Array.isArray(t.staff) ? t.staff[0]?.name : (t.staff as any)?.name || '';
       // @ts-ignore
       const customerName = t.customers?.name || '';
-      // @ts-ignore
-      const courseName = t.contracts?.course_name || t.reserved_content || '';
-      // @ts-ignore
-      const installments = t.contracts?.installments || 1;
-      // @ts-ignore
-      const totalAmount = t.contracts?.total_amount || t.payment_amount || 0;
+      const isBulk = (t.payment_status || '').includes('一括');
+      const linkedContract = Array.isArray(t.contracts) ? t.contracts[0] : (t.contracts as any);
+      const activeContract = linkedContract || (isBulk ? latestContractByCustomer[t.customer_id] : null);
+
+      const courseName = activeContract?.course_name || t.reserved_content || '';
+      const installments = activeContract?.installments || 1;
+      const totalAmount = isBulk
+        ? (activeContract?.total_amount || t.payment_amount || 0)
+        : (t.payment_amount || 0);
+      const perVisitAmount = isBulk && installments > 1
+        ? Math.floor(totalAmount / installments)
+        : (t.payment_amount || totalAmount || 0);
       
       // 日付と曜日をフォーマット（例: 4月24日 金）
       const dateObj = new Date(t.visit_date);
@@ -79,17 +100,17 @@ export async function POST() {
       const formattedDate = `${dateObj.getMonth() + 1}月${dateObj.getDate()}日 ${dayOfWeek}`;
       
       return [
-        formattedDate,         // A: 日付
-        customerName,          // B: 氏名
-        courseName,            // C: 内容
-        (t.payment_status || '').includes('一括') ? '一括' : '都度', // D: 支払い形式 (都度など)
-        t.payment_method || '',// E: 支払い方法 (現金/カード)
-        t.visit_count || 1,    // F: 〇回目
-        totalAmount,           // G: 支払い額 (コース総額 or 都度支払い額)
-        staffName,             // H: 施術者
-        '',                    // I: 何も入れない（空白）
-        installments,          // J: 分割回数 (コース回数)
-        t.id                   // K: システム用ID（重複防止のため、画面外に記録）
+        formattedDate,                  // A: 日付
+        customerName,                   // B: 氏名
+        courseName,                     // C: 内容
+        isBulk ? '一括' : '都度',       // D: 支払い形式 (一括 / 都度)
+        t.payment_method || '',         // E: 支払い方法 (現金/カード/せたぺい)
+        t.visit_count || 1,             // F: 〇回目
+        totalAmount,                    // G: 支払い額 (コース総額 or 都度支払い額)
+        staffName,                      // H: 施術者
+        perVisitAmount,                 // I: 支払い/1回 (一括の1回あたり金額 or 都度支払い額)
+        isBulk && installments > 1 ? installments : '', // J: 分割回数 (一括コース回数、都度は空白)
+        t.id                            // K: システム用ID（重複防止のため、画面外に記録）
       ];
     });
 
