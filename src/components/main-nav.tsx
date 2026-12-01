@@ -57,6 +57,9 @@ export function MainNav({ staffName }: { staffName?: string }) {
               if (item.name === "経営者用" && !staffName?.includes("守屋")) {
                 return null;
               }
+              if (item.name === "施術明細" && staffName?.includes("守屋")) {
+                return null;
+              }
               const Icon = item.icon;
               const isActive = pathname === item.href || (item.href !== "/" && pathname.startsWith(item.href));
               return (
