@@ -1,5 +1,5 @@
 import { createClient } from "@/utils/supabase/server";
-import { ArrowLeft, TrendingUp, CalendarCheck, FileSpreadsheet, DollarSign, Users } from "lucide-react";
+import { ArrowLeft, TrendingUp, CalendarCheck, DollarSign } from "lucide-react";
 import Link from "next/link";
 import { SyncButton } from "./sync-button";
 import { MonthSelector } from "./month-selector";
@@ -447,31 +447,6 @@ export default async function DashboardPage({
                   </div>
                 </div>
               </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          {/* スプレッドシート連携エリア */}
-          <div className="bg-white border-2 border-gray-100 rounded-3xl p-8 shadow-sm space-y-6">
-            <div className="flex items-center gap-4">
-              <div className="w-14 h-14 bg-green-50 rounded-2xl flex items-center justify-center text-green-600 border border-green-100 shrink-0">
-                <FileSpreadsheet className="w-7 h-7" />
-              </div>
-              <div>
-                <h3 className="text-xl font-black text-gray-900">スプレッドシート連携</h3>
-                <p className="text-sm font-bold text-gray-500">Google Sheetsへ売上・顧客データを反映</p>
-              </div>
-            </div>
-            <div className="p-5 bg-gray-50 rounded-xl border border-gray-200">
-              <p className="text-sm text-gray-600 font-bold leading-relaxed mb-4">
-                既存のシート（添付フォーマット）へデータを直接追記するプログラムを組み込みます。
-              </p>
-              <ol className="text-xs text-gray-500 font-bold space-y-2 list-decimal list-inside">
-                <li>Google Cloud で「サービスアカウント」を作成しJSONキーを発行</li>
-                <li>そのJSONキーをシステム（Vercel）に登録</li>
-                <li>対象のスプレッドシートへ、そのサービスアカウントのメールアドレスを「編集者」として共有</li>
-              </ol>
             </div>
           </div>
         </div>
