@@ -286,68 +286,68 @@ export default async function DashboardPage({
   const urlBase = `?year=${currentYear}&month=${currentMonth}`;
 
   return (
-    <div className="min-h-screen bg-slate-50 p-4 sm:p-8">
-      <div className="max-w-5xl mx-auto space-y-8">
+    <div className="min-h-screen bg-slate-50 p-4 sm:p-6">
+      <div className="max-w-5xl mx-auto space-y-5">
         {/* ヘッダー */}
-        <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <Link href="/" className="inline-flex items-center text-sm font-bold text-gray-400 hover:text-[var(--salon-purple)] transition-colors mb-2">
-              <ArrowLeft className="mr-2 h-4 w-4" />
+            <Link href="/" className="inline-flex items-center text-xs font-bold text-gray-400 hover:text-[var(--salon-purple)] transition-colors mb-1">
+              <ArrowLeft className="mr-1.5 h-3.5 w-3.5" />
               メインメニューへ戻る
             </Link>
-            <div className="flex items-center gap-4">
-              <h1 className="text-3xl font-black tracking-tight text-gray-900">経営者ダッシュボード</h1>
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-gray-900">経営者ダッシュボード</h1>
               <MonthSelector currentYear={currentYear} currentMonth={currentMonth} />
             </div>
-            <p className="text-sm font-bold text-gray-400 mt-1">{currentYear}年{currentMonth}月の実績と見込み</p>
+            <p className="text-xs font-bold text-gray-400 mt-0.5">{currentYear}年{currentMonth}月の実績と見込み</p>
           </div>
           <SyncButton />
         </header>
         
-        {/* KPIカード群 */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        {/* KPIカード群（コンパクト表示） */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
            {/* 売上カード */}
-           <div className="relative overflow-hidden bg-gradient-to-br from-indigo-900 to-purple-900 rounded-3xl p-8 text-white shadow-xl shadow-purple-900/20 group hover:shadow-2xl transition-all">
-             <div className="absolute -top-10 -right-10 p-8 opacity-10 group-hover:scale-110 transition-transform duration-500">
-               <DollarSign className="w-48 h-48" />
+           <div className="relative overflow-hidden bg-gradient-to-br from-indigo-900 to-purple-900 rounded-2xl px-5 py-4 text-white shadow-md shadow-purple-900/15 group hover:shadow-lg transition-all">
+             <div className="absolute -top-4 -right-4 opacity-10 group-hover:scale-110 transition-transform duration-500">
+               <DollarSign className="w-24 h-24" />
              </div>
-             <div className="relative z-10 space-y-4">
-               <h2 className="text-sm font-bold uppercase tracking-widest text-purple-200">月間確定売上</h2>
-               <div className="flex items-baseline gap-2">
-                 <span className="text-5xl font-black tracking-tighter">¥{totalSales.toLocaleString()}</span>
+             <div className="relative z-10 space-y-2">
+               <div className="flex items-center justify-between gap-2">
+                 <h2 className="text-xs font-bold uppercase tracking-wider text-purple-200">月間確定売上</h2>
+                 <div className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-white/15 rounded-full text-[11px] font-bold backdrop-blur-md">
+                   <TrendingUp className="w-3 h-3" />
+                   当月の決済完了分
+                 </div>
                </div>
-               <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-white/20 rounded-full text-xs font-bold backdrop-blur-md">
-                 <TrendingUp className="w-3.5 h-3.5" />
-                 当月の決済完了分
+               <div className="flex items-baseline gap-2">
+                 <span className="text-3xl sm:text-4xl font-black tracking-tighter tabular-nums">¥{totalSales.toLocaleString()}</span>
                </div>
              </div>
            </div>
 
            {/* 見込み売上カード */}
-           <div className="relative overflow-hidden bg-white border-2 border-gray-100 rounded-3xl p-8 text-gray-900 shadow-xl shadow-gray-200/50 group hover:shadow-2xl transition-all">
-             <div className="absolute -top-10 -right-10 p-8 opacity-5 group-hover:scale-110 transition-transform duration-500">
-               <CalendarCheck className="w-48 h-48" />
+           <div className="relative overflow-hidden bg-white border border-gray-200 rounded-2xl px-5 py-4 text-gray-900 shadow-sm group hover:shadow-md transition-all">
+             <div className="absolute -top-4 -right-4 opacity-5 group-hover:scale-110 transition-transform duration-500">
+               <CalendarCheck className="w-24 h-24" />
              </div>
-             <div className="relative z-10 space-y-4">
-               <div className="flex items-center justify-between">
-                 <h2 className="text-sm font-bold uppercase tracking-widest text-gray-400">見込み売上 (未決済の予約分)</h2>
+             <div className="relative z-10 space-y-2">
+               <div className="flex items-center justify-between gap-2">
+                 <h2 className="text-xs font-bold uppercase tracking-wider text-gray-400">見込み売上 (未決済の予約分)</h2>
+                 <div className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-purple-50 text-[var(--salon-purple)] rounded-full text-[11px] font-bold">
+                   <CalendarCheck className="w-3 h-3" />
+                   残りの予約: {reservationCount}件
+                 </div>
                </div>
-               <div className="flex items-baseline gap-2">
-                 <span className="text-5xl font-black tracking-tighter text-[var(--salon-purple)]">¥{estimatedSales.toLocaleString()}</span>
-               </div>
-               <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-purple-50 text-[var(--salon-purple)] rounded-full text-xs font-bold">
-                 <CalendarCheck className="w-3.5 h-3.5" />
-                 残りの予約: {reservationCount}件
-               </div>
-               <div className="pt-2">
-                 <p className="text-[10px] text-gray-400 font-bold bg-gray-50 inline-block px-2 py-1 rounded">※料金表ベースで算出（女性10%オフ適用）</p>
+               <div className="flex items-baseline justify-between gap-2 flex-wrap">
+                 <span className="text-3xl sm:text-4xl font-black tracking-tighter tabular-nums text-[var(--salon-purple)]">¥{estimatedSales.toLocaleString()}</span>
+                 <span className="text-[10px] text-gray-400 font-bold">※料金表ベース（女性10%オフ適用）</span>
                </div>
              </div>
            </div>
         </div>
 
         {/* 経営分析・収支レポート */}
-        <div className="bg-white border-2 border-gray-100 rounded-3xl p-8 shadow-sm space-y-8">
+        <div className="bg-white border border-gray-200 rounded-2xl p-5 sm:p-6 shadow-sm space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <h3 className="text-xl font-black text-gray-900 flex items-center gap-2">
               <TrendingUp className="w-6 h-6 text-[var(--salon-purple)]" />
