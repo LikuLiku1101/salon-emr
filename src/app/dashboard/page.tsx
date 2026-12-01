@@ -4,6 +4,19 @@ import Link from "next/link";
 import { SyncButton } from "./sync-button";
 import { MonthSelector } from "./month-selector";
 import { StaffReportCard } from "./staff-report-card";
+import {
+  MonthlyTreatmentsAccordion,
+  type MonthlyTreatmentRow,
+} from "./monthly-treatments-accordion";
+
+const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+
+function formatDateWithWeekday(dateStr: string) {
+  if (!dateStr) return "";
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dt = new Date(y, m - 1, d);
+  return `${m}月${d}日 ${WEEKDAYS[dt.getDay()]}`;
+}
 
 const COURSE_PRICES: Record<string, number> = {
   "全身脱毛": 30000,
@@ -283,6 +296,82 @@ export default async function DashboardPage({
   const displayOperatingProfit = displayGrossProfit - FIXED_COSTS.rent - FIXED_COSTS.machine;
   const displayProfitMargin = displayTotalSales > 0 ? (displayOperatingProfit / displayTotalSales) * 100 : 0;
 
+  // 経営分析・収支レポート用の月間施術リストと客単価を算出
+  const displayTreatmentRows: MonthlyTreatmentRow[] = (allTreatments || [])
+    .filter((t: any) => {
+      if (activeTab === "actual") {
+        return Boolean(t.isActual);
+      }
+      return Boolean(t.isActual) || (t.status !== "キャンセル" && !!t.visit_date && t.visit_date >= today);
+    })
+    .map((t: any) => {
+      const isCancelled = t.status === "キャンセル";
+      const isActual = Boolean(t.isActual);
+      const isBulk = (t.payment_status || "").includes("一括");
+      const activeContract = Array.isArray(t.contracts) ? t.contracts[0] : t.contracts;
+      const installments = activeContract?.installments || 1;
+      const staffName = Array.isArray(t.staff)
+        ? t.staff[0]?.name
+        : t.staff?.name || "担当不明";
+      const customerName = Array.isArray(t.customers)
+        ? t.customers[0]?.name
+        : t.customers?.name || "未登録";
+
+      let content = "";
+      if (activeContract?.course_name) content = activeContract.course_name;
+      else if (t.reserved_content) content = t.reserved_content;
+      else if (t.treatment_details?.length > 0)
+        content = t.treatment_details.map((d: any) => d.body_part).join("、");
+      else content = "未定";
+      if (isCancelled) content = `【キャンセル】${content}`;
+
+      let salesAmount = 0;
+      let paymentAmount = 0;
+      if (isActual) {
+        salesAmount = t.actualAmount ?? 0;
+        if (isCancelled) {
+          paymentAmount = t.cancellation_fee || 0;
+        } else if (isBulk && activeContract?.total_amount > 0 && installments > 1) {
+          paymentAmount = activeContract.total_amount;
+        } else {
+          paymentAmount = t.payment_amount || salesAmount;
+        }
+      } else {
+        salesAmount = t.projectedAmount || 0;
+        paymentAmount =
+          activeContract?.total_amount > 0 && installments > 1
+            ? activeContract.total_amount
+            : salesAmount;
+      }
+
+      return {
+        id: t.id,
+        visitDate: t.visit_date || "",
+        dateLabel: formatDateWithWeekday(t.visit_date || ""),
+        customerName,
+        content,
+        paymentType: isCancelled
+          ? "キャンセル"
+          : !isActual
+          ? "予定"
+          : isBulk
+          ? "一括"
+          : "都度",
+        paymentMethod: isActual ? (t.payment_method || "") : "",
+        visitCount: t.visit_count || "",
+        paymentAmount,
+        salesAmount,
+        staffName,
+        isActual,
+        isCancelled,
+      };
+    })
+    .filter((r) => !(r.isCancelled && r.salesAmount === 0));
+
+  const displayVisitCount = displayTreatmentRows.filter((r) => !r.isCancelled).length;
+  const displayAverageSpend =
+    displayVisitCount > 0 ? Math.round(displayTotalSales / displayVisitCount) : 0;
+
   const urlBase = `?year=${currentYear}&month=${currentMonth}`;
 
   return (
@@ -399,9 +488,20 @@ export default async function DashboardPage({
             <div className="space-y-4">
               <h4 className="text-sm font-bold text-gray-400 border-b pb-2">店舗利益計算</h4>
               <div className="bg-slate-900 text-white rounded-xl p-5 sm:p-6 space-y-4 shadow-lg shadow-slate-900/10">
-                <div className="flex justify-between items-center">
-                  <span className="text-gray-300 font-bold">総売上</span>
-                  <span className="font-bold text-lg">¥{displayTotalSales.toLocaleString()}</span>
+                <div className="space-y-1.5">
+                  <div className="flex justify-between items-center">
+                    <span className="text-gray-300 font-bold">総売上</span>
+                    <span className="font-bold text-lg tabular-nums">¥{displayTotalSales.toLocaleString()}</span>
+                  </div>
+                  <div className="flex justify-between items-center text-xs text-slate-300">
+                    <span>施術件数 / 客単価</span>
+                    <span className="font-bold tabular-nums">
+                      {displayVisitCount}件 ／{" "}
+                      <span className="text-purple-300 text-sm font-black">
+                        ¥{displayAverageSpend.toLocaleString()}
+                      </span>
+                    </span>
+                  </div>
                 </div>
                 
                 <div className="pt-2 border-t border-slate-700 space-y-2">
@@ -449,6 +549,16 @@ export default async function DashboardPage({
               </div>
             </div>
           </div>
+
+          {/* 月間施術リスト（アコーディオン） */}
+          <MonthlyTreatmentsAccordion
+            year={currentYear}
+            month={currentMonth}
+            rows={displayTreatmentRows}
+            totalSales={displayTotalSales}
+            averageSpend={displayAverageSpend}
+            activeTab={activeTab}
+          />
         </div>
 
       </div>
