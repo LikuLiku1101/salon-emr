@@ -1,45 +1,238 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Badge } from "@/components/ui/badge";
-import { CheckCircle2, Clock, User, CalendarDays } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { FileText, MessageCircle, Copy, Check, Loader2, List, TableProperties } from "lucide-react";
+import { toast } from "sonner";
+import { sendPayrollLineMessage } from "./actions";
 import { cn } from "@/lib/utils";
+
+const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+
+function formatDateWithWeekday(dateStr: string) {
+  if (!dateStr) return "";
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const dt = new Date(y, m - 1, d);
+  return `${m}月${d}日 ${WEEKDAYS[dt.getDay()]}`;
+}
 
 export function StaffReportCard({
   staff,
   reservations,
-  activeTab
+  activeTab,
+  year,
+  month,
 }: {
-  staff: { name: string; sales: number; days: number; payroll: number; transport: number };
+  staff: {
+    name: string;
+    sales: number;
+    days: number;
+    payroll: number;
+    transport: number;
+    commissionRate: number;
+    transportFeePerDay: number;
+    lineUserId: string | null;
+  };
   reservations: any[];
   activeTab: string;
+  year: number;
+  month: number;
 }) {
   const [isOpen, setIsOpen] = useState(false);
+  const [adjustment, setAdjustment] = useState<string>("0");
+  const [adjustmentMemo, setAdjustmentMemo] = useState<string>("");
+  const [isSending, setIsSending] = useState(false);
+  const [isCopied, setIsCopied] = useState(false);
+  const [viewMode, setViewMode] = useState<"sheet" | "cards">("sheet");
 
-  const staffReservations = reservations.filter(r => {
-    const rStaffName = Array.isArray(r.staff) ? r.staff[0]?.name : (r.staff as any)?.name || "担当不明";
-    return rStaffName === staff.name;
-  });
+  const today = new Date().toISOString().split("T")[0];
+
+  const rows = useMemo(() => {
+    const filtered = reservations.filter((r) => {
+      const rStaffName = Array.isArray(r.staff) ? r.staff[0]?.name : (r.staff as any)?.name || "担当不明";
+      if (rStaffName !== staff.name) return false;
+      if (activeTab === "actual") {
+        // 確定分のみの場合は今日以前、または支払い入力済みのみ
+        const hasPayment = !!r.payment_status || (r.payment_amount && r.payment_amount > 0) || (r.status === "キャンセル" && r.cancellation_fee > 0);
+        return hasPayment || (r.visit_date && r.visit_date <= today);
+      }
+      return true;
+    });
+
+    return filtered
+      .map((res: any) => {
+        const isCancelled = res.status === "キャンセル";
+        const isBulk = (res.payment_status || "").includes("一括");
+        const activeContract = Array.isArray(res.contracts) ? res.contracts[0] : res.contracts;
+        const installments = activeContract?.installments || 1;
+
+        let content = "";
+        if (activeContract?.course_name) content = activeContract.course_name;
+        else if (res.reserved_content) content = res.reserved_content;
+        else if (res.treatment_details?.length > 0)
+          content = res.treatment_details.map((d: any) => d.body_part).join("、");
+        else content = "未定";
+
+        if (isCancelled) {
+          content = `【キャンセル】${content}`;
+        }
+
+        const isDone =
+          !isCancelled &&
+          (!!res.payment_status || (res.treatment_details && res.treatment_details.length > 0));
+
+        // 支払い額（総額）と1回あたり金額
+        let totalAmount = 0;
+        let perVisitAmount = 0;
+
+        if (isCancelled) {
+          totalAmount = res.cancellation_fee || 0;
+          perVisitAmount = totalAmount;
+        } else if (isBulk && activeContract?.total_amount > 0 && installments > 1) {
+          totalAmount = activeContract.total_amount;
+          perVisitAmount = Math.floor(activeContract.total_amount / installments);
+        } else if (res.payment_amount && res.payment_amount > 0) {
+          totalAmount = res.payment_amount;
+          perVisitAmount = res.payment_amount;
+        } else if (activeTab === "projected" && !isDone) {
+          totalAmount = res.projectedAmount || 0;
+          perVisitAmount = totalAmount;
+        }
+
+        const rowPayroll = Math.floor(perVisitAmount * staff.commissionRate);
+        const customerName = Array.isArray(res.customers)
+          ? res.customers[0]?.name
+          : res.customers?.name || "未登録";
+
+        return {
+          id: res.id,
+          visitDate: res.visit_date,
+          dateLabel: formatDateWithWeekday(res.visit_date),
+          customerName,
+          content,
+          paymentType: isCancelled ? "キャンセル" : isBulk ? "一括" : res.payment_status ? "都度" : "予定",
+          paymentMethod: res.payment_method || "",
+          visitCount: res.visit_count || "",
+          totalAmount,
+          perVisitAmount,
+          rowPayroll,
+          installments: isBulk && installments > 1 ? installments : "",
+          isCancelled,
+          isDone,
+        };
+      })
+      .filter((r) => !(r.isCancelled && r.perVisitAmount === 0));
+  }, [reservations, staff.name, staff.commissionRate, activeTab, today]);
+
+  // 表ベースの集計値（各行の給与合計＋出勤日数ベース交通費＋臨時調整額）
+  const summary = useMemo(() => {
+    const totalSales = rows.reduce((sum, r) => sum + r.perVisitAmount, 0);
+    const totalRowPayroll = Math.floor(totalSales * staff.commissionRate);
+    const workDaysSet = new Set(rows.filter((r) => !r.isCancelled).map((r) => r.visitDate));
+    const days = workDaysSet.size;
+    const transport = days * staff.transportFeePerDay;
+    const adjNum = parseInt(adjustment, 10) || 0;
+    const grandTotal = totalRowPayroll + transport + adjNum;
+    return { totalSales, totalRowPayroll, days, transport, adjNum, grandTotal };
+  }, [rows, staff.commissionRate, staff.transportFeePerDay, adjustment]);
+
+  // スタッフへ送る給与明細テキストを生成
+  const buildPayrollText = () => {
+    const lines: string[] = [];
+    lines.push(`【${year}年${month}月 給与明細】`);
+    lines.push(`${staff.name}様、今月もお疲れ様でした！✨`);
+    lines.push("");
+
+    rows.forEach((r) => {
+      const typeLabel = r.paymentType === "一括" && r.installments ? `一括(${r.installments}回)` : r.paymentType;
+      lines.push(
+        `・${r.dateLabel} ${r.customerName}様` +
+          `\n　${r.content} [${typeLabel}]` +
+          `\n　売上 ¥${r.perVisitAmount.toLocaleString()} → 給与 ¥${r.rowPayroll.toLocaleString()}`
+      );
+    });
+
+    lines.push("");
+    lines.push("━━━━━━━━━━━━━━");
+    lines.push(`施術売上合計：¥${summary.totalSales.toLocaleString()}`);
+    lines.push(`歩合給与(${Math.round(staff.commissionRate * 100)}%)：¥${summary.totalRowPayroll.toLocaleString()}`);
+    lines.push(`交通費(${summary.days}日)：¥${summary.transport.toLocaleString()}`);
+    if (summary.adjNum !== 0) {
+      const sign = summary.adjNum > 0 ? "+" : "";
+      lines.push(`調整・手当${adjustmentMemo ? `(${adjustmentMemo})` : ""}：${sign}¥${summary.adjNum.toLocaleString()}`);
+    }
+    lines.push(`▶ 総支給額：¥${summary.grandTotal.toLocaleString()}`);
+    lines.push("━━━━━━━━━━━━━━");
+    lines.push("ご確認のほどよろしくお願いいたします！😊");
+    return lines.join("\n");
+  };
+
+  const handleCopyText = async () => {
+    try {
+      await navigator.clipboard.writeText(buildPayrollText());
+      setIsCopied(true);
+      toast.success("明細テキストをコピーしました！");
+      setTimeout(() => setIsCopied(false), 2000);
+    } catch {
+      toast.error("コピーに失敗しました");
+    }
+  };
+
+  const handleSendLine = async () => {
+    if (!staff.lineUserId) {
+      toast.error(`${staff.name}さんのLINE IDがスタッフ設定に登録されていません`);
+      return;
+    }
+    if (
+      !window.confirm(
+        `${staff.name}さんのLINE宛に ${year}年${month}月分の給与明細（総支給 ¥${summary.grandTotal.toLocaleString()}）を送信してよろしいですか？`
+      )
+    ) {
+      return;
+    }
+
+    setIsSending(true);
+    try {
+      const res = await sendPayrollLineMessage(staff.lineUserId, staff.name, buildPayrollText());
+      if (res.success) {
+        toast.success(`${staff.name}さんへ給与明細をLINE送信しました！✨`);
+      } else {
+        toast.error(res.error || "LINE送信に失敗しました");
+      }
+    } catch {
+      toast.error("送信中にエラーが発生しました");
+    } finally {
+      setIsSending(false);
+    }
+  };
 
   return (
     <>
-      <div 
+      <div
         onClick={() => setIsOpen(true)}
-        className="p-4 bg-gray-50 rounded-xl border border-gray-100 space-y-2 cursor-pointer hover:bg-white hover:shadow-md transition-all active:scale-[0.98]"
+        className="p-4 bg-gray-50 rounded-xl border border-gray-100 space-y-2 cursor-pointer hover:bg-white hover:shadow-md hover:border-[var(--salon-purple)]/30 transition-all active:scale-[0.98] group"
       >
         <div className="flex justify-between items-center mb-1">
-          <span className="font-bold text-gray-700 text-lg">{staff.name}</span>
+          <div className="flex items-center gap-2">
+            <span className="font-bold text-gray-800 text-lg">{staff.name}</span>
+            <span className="text-[10px] font-bold text-[var(--salon-purple)] bg-[var(--salon-purple)]/10 px-2 py-0.5 rounded-full flex items-center gap-1 group-hover:bg-[var(--salon-purple)] group-hover:text-white transition-colors">
+              <FileText className="w-3 h-3" />
+              給与明細を開く
+            </span>
+          </div>
           <span className="text-xs font-bold text-gray-400 text-right">
             売上: ¥{staff.sales.toLocaleString()} <br className="sm:hidden" />({staff.days}日出勤)
           </span>
         </div>
         <div className="flex justify-between items-center text-sm">
-          <span className="text-gray-600 font-bold">給与 (歩合)</span>
+          <span className="text-gray-600 font-bold">給与 (歩合 {Math.round(staff.commissionRate * 100)}%)</span>
           <span className="font-bold">¥{staff.payroll.toLocaleString()}</span>
         </div>
         <div className="flex justify-between items-center text-sm">
-          <span className="text-gray-600 font-bold">交通費</span>
+          <span className="text-gray-600 font-bold">交通費 ({staff.days}日)</span>
           <span className="font-bold">¥{staff.transport.toLocaleString()}</span>
         </div>
         <div className="flex justify-between items-center text-sm font-bold pt-2 mt-2 border-t border-gray-200">
@@ -48,77 +241,260 @@ export function StaffReportCard({
         </div>
       </div>
 
+      {/* 給与明細モーダル（スプレッドシート互換テーブル ＋ LINE送信） */}
       <Dialog open={isOpen} onOpenChange={setIsOpen}>
-        <DialogContent className="sm:max-w-[500px] p-0 overflow-hidden bg-slate-50 max-h-[85vh] flex flex-col">
-          <DialogHeader className="bg-white p-4 border-b border-gray-100 shrink-0">
-            <DialogTitle className="flex items-center gap-2 text-lg font-black text-gray-800">
-              {staff.name} の予約一覧
-              <Badge variant="secondary" className="ml-2 font-bold">{staffReservations.length}件</Badge>
-            </DialogTitle>
+        <DialogContent className="sm:max-w-[920px] w-[96vw] p-0 overflow-hidden bg-white max-h-[92vh] flex flex-col">
+          <DialogHeader className="bg-slate-50 px-4 py-3 border-b border-gray-200 shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 pr-8">
+              <DialogTitle className="flex items-center gap-2 text-base sm:text-lg font-black text-gray-900">
+                <FileText className="w-5 h-5 text-[var(--salon-purple)]" />
+                <span>
+                  {year}年{month}月 給与明細 ― {staff.name}
+                </span>
+                <Badge variant="secondary" className="font-bold text-xs">
+                  {rows.length}件 / {summary.days}日
+                </Badge>
+              </DialogTitle>
+
+              {/* 表示切替（表モード / スマホカードモード） */}
+              <div className="flex bg-gray-200/70 p-0.5 rounded-lg text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => setViewMode("sheet")}
+                  className={cn(
+                    "px-2.5 py-1 rounded-md flex items-center gap-1 transition-all",
+                    viewMode === "sheet" ? "bg-white text-gray-900 shadow-xs" : "text-gray-500"
+                  )}
+                >
+                  <TableProperties className="w-3.5 h-3.5" />
+                  明細表
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("cards")}
+                  className={cn(
+                    "px-2.5 py-1 rounded-md flex items-center gap-1 transition-all",
+                    viewMode === "cards" ? "bg-white text-gray-900 shadow-xs" : "text-gray-500"
+                  )}
+                >
+                  <List className="w-3.5 h-3.5" />
+                  リスト
+                </button>
+              </div>
+            </div>
           </DialogHeader>
-          <div className="p-4 overflow-y-auto space-y-3 flex-1">
-            {staffReservations.map((res: any) => {
-              const isPast = res.visit_date < new Date().toISOString().split('T')[0] || 
-                             (res.visit_date === new Date().toISOString().split('T')[0] && (res.payment_status || (res.treatment_details && res.treatment_details.length > 0)));
-              const isDone = isPast && res.status !== 'キャンセル' && (res.payment_status || (res.treatment_details && res.treatment_details.length > 0));
-              const isCancelled = res.status === 'キャンセル';
-              
-              let content = "";
-              if (res.contracts?.course_name) content = res.contracts.course_name;
-              else if (res.reserved_content) content = res.reserved_content;
-              else if (res.treatment_details?.length > 0) content = res.treatment_details.map((d: any) => d.body_part).join("、");
-              else content = "未定";
 
-              let amount = res.payment_amount || 0;
-              if (activeTab === 'projected' && amount === 0 && !isDone && !isCancelled) {
-                 amount = res.projectedAmount || 0;
-              } else if (res.contracts?.total_amount > 0 && res.contracts?.installments > 1 && (res.payment_status || '').includes('一括')) {
-                 amount = Math.floor(res.contracts.total_amount / res.contracts.installments);
-              }
+          {/* 明細本体（スクショしやすい綺麗な表レイアウト） */}
+          <div className="p-3 sm:p-5 overflow-y-auto flex-1 space-y-4 bg-white">
+            {viewMode === "sheet" ? (
+              <div className="overflow-x-auto border-2 border-gray-800 rounded-sm bg-white">
+                <table className="w-full text-xs border-collapse whitespace-nowrap">
+                  <thead>
+                    <tr className="bg-gray-100 border-b-2 border-gray-800 text-gray-900 font-black">
+                      <th className="py-2 px-2.5 border-r border-gray-300 text-center">日付</th>
+                      <th className="py-2 px-2.5 border-r border-gray-300 text-center">氏名</th>
+                      <th className="py-2 px-2.5 border-r border-gray-300 text-center">内容</th>
+                      <th className="py-2 px-2 border-r border-gray-300 text-center">支払形式</th>
+                      <th className="py-2 px-2 border-r border-gray-300 text-center">支払方法</th>
+                      <th className="py-2 px-2 border-r border-gray-300 text-center">〇回目</th>
+                      <th className="py-2 px-2.5 border-r border-gray-300 text-right">支払い額</th>
+                      <th className="py-2 px-2.5 border-r border-gray-300 text-right">金額/回</th>
+                      <th className="py-2 px-2.5 border-r border-gray-300 text-right bg-purple-50/70">
+                        給与({Math.round(staff.commissionRate * 100)}%)
+                      </th>
+                      <th className="py-2 px-2 text-center">分割</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-300">
+                    {rows.map((r) => (
+                      <tr key={r.id} className="hover:bg-slate-50/80">
+                        <td className="py-1.5 px-2.5 border-r border-gray-300 text-center font-bold text-gray-800">
+                          {r.dateLabel}
+                        </td>
+                        <td className="py-1.5 px-2.5 border-r border-gray-300 text-center font-bold text-gray-900">
+                          {r.customerName}
+                        </td>
+                        <td className="py-1.5 px-2.5 border-r border-gray-300 text-center text-gray-700 max-w-[160px] truncate">
+                          {r.content}
+                        </td>
+                        <td className="py-1.5 px-2 border-r border-gray-300 text-center text-gray-700">
+                          {r.paymentType}
+                        </td>
+                        <td className="py-1.5 px-2 border-r border-gray-300 text-center text-gray-600">
+                          {r.paymentMethod}
+                        </td>
+                        <td className="py-1.5 px-2 border-r border-gray-300 text-center tabular-nums text-gray-700">
+                          {r.visitCount}
+                        </td>
+                        <td className="py-1.5 px-2.5 border-r border-gray-300 text-right tabular-nums text-gray-700">
+                          ¥{r.totalAmount.toLocaleString()}
+                        </td>
+                        <td className="py-1.5 px-2.5 border-r border-gray-300 text-right tabular-nums font-bold text-gray-900">
+                          ¥{r.perVisitAmount.toLocaleString()}
+                        </td>
+                        <td className="py-1.5 px-2.5 border-r border-gray-300 text-right tabular-nums font-black text-gray-900 bg-purple-50/30">
+                          ¥{r.rowPayroll.toLocaleString()}
+                        </td>
+                        <td className="py-1.5 px-2 text-center tabular-nums text-gray-600">
+                          {r.installments}
+                        </td>
+                      </tr>
+                    ))}
+                    {rows.length === 0 && (
+                      <tr>
+                        <td colSpan={10} className="py-8 text-center text-gray-400 font-bold">
+                          対象月の施術データはありません
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
 
-              return (
-                <div key={res.id} className="bg-white p-4 rounded-xl border border-gray-100 shadow-sm flex flex-col gap-3">
-                  <div className="flex justify-between items-start">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {isCancelled ? (
-                        <Badge variant="destructive" className="font-bold text-[10px]">キャンセル</Badge>
-                      ) : isDone ? (
-                        <div className="flex items-center gap-1 text-green-600 bg-green-50 px-2 py-0.5 rounded-full text-xs font-bold border border-green-100">
-                          <CheckCircle2 className="w-3.5 h-3.5" /> 施術済
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-1 text-orange-500 bg-orange-50 px-2 py-0.5 rounded-full text-xs font-bold border border-orange-100">
-                          <Clock className="w-3.5 h-3.5" /> 未施術
-                        </div>
-                      )}
-                      <div className="flex items-center text-sm font-bold text-gray-500 gap-1.5">
-                        <CalendarDays className="w-3.5 h-3.5" />
-                        {res.visit_date}
+                  {/* 合計・交通費・調整・総支給（添付のスプレッドシート下部と完全同構成） */}
+                  <tfoot className="border-t-2 border-gray-800 bg-white">
+                    <tr className="border-b border-gray-300">
+                      <td colSpan={6} className="bg-gray-50/40 border-r border-gray-300" />
+                      <td className="py-2 px-2.5 border-r border-gray-300 font-black text-gray-800">合計</td>
+                      <td className="py-2 px-2.5 border-r border-gray-300 text-right font-black tabular-nums text-gray-900">
+                        ¥{summary.totalSales.toLocaleString()}
+                      </td>
+                      <td className="py-2 px-2.5 border-r border-gray-300 text-right font-black tabular-nums text-gray-900 bg-purple-50/40">
+                        ¥{summary.totalRowPayroll.toLocaleString()}
+                      </td>
+                      <td className="bg-gray-50/40" />
+                    </tr>
+                    <tr className="border-b border-gray-300">
+                      <td colSpan={6} className="bg-gray-50/40 border-r border-gray-300" />
+                      <td className="py-2 px-2.5 border-r border-gray-300 font-black text-gray-800">交通費</td>
+                      <td className="py-2 px-2.5 border-r border-gray-300 text-right font-bold tabular-nums text-gray-700">
+                        {summary.days}日
+                      </td>
+                      <td className="py-2 px-2.5 border-r border-gray-300 text-right font-black tabular-nums text-gray-900 bg-purple-50/40">
+                        ¥{summary.transport.toLocaleString()}
+                      </td>
+                      <td className="bg-gray-50/40" />
+                    </tr>
+                    {summary.adjNum !== 0 && (
+                      <tr className="border-b border-gray-300">
+                        <td colSpan={6} className="bg-gray-50/40 border-r border-gray-300" />
+                        <td className="py-2 px-2.5 border-r border-gray-300 font-black text-gray-800">
+                          {adjustmentMemo || "調整・手当"}
+                        </td>
+                        <td className="py-2 px-2.5 border-r border-gray-300 text-right text-gray-400">-</td>
+                        <td className="py-2 px-2.5 border-r border-gray-300 text-right font-black tabular-nums text-gray-900 bg-purple-50/40">
+                          {summary.adjNum > 0 ? "+" : ""}¥{summary.adjNum.toLocaleString()}
+                        </td>
+                        <td className="bg-gray-50/40" />
+                      </tr>
+                    )}
+                    <tr className="bg-slate-900 text-white">
+                      <td colSpan={6} className="bg-gray-50/40 border-r border-gray-300" />
+                      <td colSpan={2} className="py-2.5 px-2.5 border-r border-slate-700 font-black text-sm">
+                        総支給
+                      </td>
+                      <td className="py-2.5 px-2.5 border-r border-slate-700 text-right font-black text-base tabular-nums">
+                        ¥{summary.grandTotal.toLocaleString()}
+                      </td>
+                      <td className="bg-gray-50/40" />
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {rows.map((r) => (
+                  <div
+                    key={r.id}
+                    className="p-3 rounded-xl border bg-gray-50/60 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 text-xs font-bold text-gray-500">
+                        <span>{r.dateLabel}</span>
+                        <span className="bg-white border px-1.5 py-0.5 rounded text-[10px]">
+                          {r.paymentType}
+                          {r.installments ? `(${r.installments}回)` : ""}
+                        </span>
+                      </div>
+                      <div className="font-black text-sm text-gray-900 mt-0.5">
+                        {r.customerName} 様
+                        <span className="text-xs font-bold text-gray-500 ml-2">{r.content}</span>
                       </div>
                     </div>
-                    <div className="font-black text-[var(--salon-purple)]">
-                      ¥{amount.toLocaleString()}
+                    <div className="text-right shrink-0">
+                      <div className="text-[10px] font-bold text-gray-400">
+                        売上 ¥{r.perVisitAmount.toLocaleString()}
+                      </div>
+                      <div className="text-sm font-black text-[var(--salon-purple)]">
+                        給与 ¥{r.rowPayroll.toLocaleString()}
+                      </div>
                     </div>
                   </div>
-                  
-                  <div>
-                    <div className="flex items-center gap-2 mb-1">
-                      <User className="w-4 h-4 text-gray-400" />
-                      <span className="font-black text-gray-800">
-                        {Array.isArray(res.customers) ? res.customers[0]?.name : res.customers?.name || "お名前未登録"} 様
-                      </span>
-                    </div>
-                    <div className="text-sm font-bold text-gray-500 pl-6 leading-snug">
-                      {content}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-            
-            {staffReservations.length === 0 && (
-              <p className="text-center text-gray-400 font-bold py-8">予約がありません</p>
+                ))}
+              </div>
             )}
+
+            {/* 任意の調整・手当入力エリア */}
+            <div className="bg-slate-50 p-3 rounded-xl border border-gray-200 flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-black text-gray-600 shrink-0">臨時手当・調整(任意):</span>
+              <Input
+                type="text"
+                placeholder="項目名（例: 特別手当）"
+                value={adjustmentMemo}
+                onChange={(e) => setAdjustmentMemo(e.target.value)}
+                className="h-8 w-40 bg-white text-xs font-bold"
+              />
+              <div className="relative w-32">
+                <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 font-bold">¥</span>
+                <Input
+                  type="number"
+                  placeholder="0"
+                  value={adjustment}
+                  onChange={(e) => setAdjustment(e.target.value)}
+                  className="h-8 pl-6 bg-white text-xs font-black"
+                />
+              </div>
+              <span className="text-[10px] font-bold text-gray-400">※マイナス値も入力できます</span>
+            </div>
+          </div>
+
+          {/* フッターアクション（コピー / 本人にLINE送信） */}
+          <div className="px-4 py-3 bg-slate-50 border-t border-gray-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <p className="text-[11px] font-bold text-gray-400">
+              ※上の表をそのままスクショしても、下のボタンからLINEで直接送ることもできます
+            </p>
+            <div className="flex items-center gap-2 ml-auto">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleCopyText}
+                className="font-bold text-xs h-9 px-3 bg-white"
+              >
+                {isCopied ? <Check className="w-3.5 h-3.5 mr-1.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5 mr-1.5" />}
+                {isCopied ? "コピー完了" : "テキストをコピー"}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={isSending || !staff.lineUserId}
+                onClick={handleSendLine}
+                className={cn(
+                  "font-black text-xs h-9 px-4 bg-[#06C755] hover:bg-[#05b34c] text-white shadow-sm",
+                  !staff.lineUserId && "opacity-40 cursor-not-allowed"
+                )}
+              >
+                {isSending ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                    送信中...
+                  </>
+                ) : (
+                  <>
+                    <MessageCircle className="w-3.5 h-3.5 mr-1.5 fill-current" />
+                    {staff.name}さんへLINEで送信
+                  </>
+                )}
+              </Button>
+            </div>
           </div>
         </DialogContent>
       </Dialog>

@@ -67,19 +67,29 @@ export default async function DashboardPage({
   const firstDay = `${currentYear}-${mm}-01`;
   const lastDay = new Date(currentYear, currentMonth, 0).toISOString().split('T')[0];
 
-  // 1. 今月の全カルテと全契約情報を並列取得 (contract_id未紐付けの一括消化カルテでも顧客の契約から単価を算出できるようにする)
-  const [{ data: allTreatments }, { data: allContracts }] = await Promise.all([
+  // 1. 今月の全カルテ・全契約情報・スタッフ一覧を並列取得
+  const [{ data: allTreatments }, { data: allContracts }, { data: staffRows }] = await Promise.all([
     supabase
       .from("treatments")
-      .select("id, customer_id, contract_id, payment_amount, payment_status, status, cancellation_fee, visit_date, reserved_content, staff(name), customers(name, gender), contracts(total_amount, installments, course_name), treatment_details(body_part)")
+      .select("id, customer_id, contract_id, visit_count, payment_amount, payment_status, payment_method, status, cancellation_fee, visit_date, reserved_content, staff(id, name, line_user_id), customers(name, gender), contracts(total_amount, installments, course_name), treatment_details(body_part)")
       .gte("visit_date", firstDay)
       .lte("visit_date", lastDay)
       .order("visit_date", { ascending: true }),
     supabase
       .from("contracts")
       .select("id, customer_id, total_amount, installments, course_name, created_at")
-      .order("created_at", { ascending: false })
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("staff")
+      .select("id, name, line_user_id")
   ]);
+
+  const staffLineIdByName: Record<string, string | null> = {};
+  staffRows?.forEach((s: any) => {
+    if (s.name) {
+      staffLineIdByName[s.name] = s.line_user_id || null;
+    }
+  });
 
   // 顧客ごとの最新契約マップを作成（フォールバック用）
   const latestContractByCustomer: Record<string, any> = {};
@@ -141,7 +151,6 @@ export default async function DashboardPage({
   // スタッフ設定
   const STAFF_CONFIG: Record<string, { commissionRate: number, transportFee: number }> = {
     "大谷": { commissionRate: 0.4, transportFee: 1000 },
-    "山村": { commissionRate: 0.4, transportFee: 1000 },
     "須原": { commissionRate: 0.3, transportFee: 334 }
   };
 
@@ -216,7 +225,16 @@ export default async function DashboardPage({
       displayTotalPayroll += payroll;
       displayTotalTransport += transport;
       
-      return { name: staffName, sales, days, payroll, transport };
+      return {
+        name: staffName,
+        sales,
+        days,
+        payroll,
+        transport,
+        commissionRate: config.commissionRate,
+        transportFeePerDay: config.transportFee,
+        lineUserId: staffLineIdByName[staffName] || null,
+      };
     })
     .sort((a, b) => b.sales - a.sales);
 
@@ -323,6 +341,8 @@ export default async function DashboardPage({
                     staff={staff} 
                     reservations={allTreatments || []}
                     activeTab={activeTab}
+                    year={currentYear}
+                    month={currentMonth}
                   />
                 ))}
                 {displayStaffDetails.length === 0 && (
