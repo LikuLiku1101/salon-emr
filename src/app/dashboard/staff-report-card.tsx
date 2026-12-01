@@ -5,9 +5,11 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { FileText, MessageCircle, Copy, Check, Loader2, List, TableProperties } from "lucide-react";
+import { FileText, MessageCircle, Copy, Check, Loader2, List, TableProperties, Download } from "lucide-react";
 import { toast } from "sonner";
-import { sendPayrollLineMessage } from "./actions";
+import { sendPayrollLineImage } from "./actions";
+import { renderPayrollTableImage } from "./payroll-image";
+import { createClient } from "@/utils/supabase/client";
 import { cn } from "@/lib/utils";
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
@@ -47,6 +49,7 @@ export function StaffReportCard({
   const [adjustment, setAdjustment] = useState<string>("0");
   const [adjustmentMemo, setAdjustmentMemo] = useState<string>("");
   const [isSending, setIsSending] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
   const [viewMode, setViewMode] = useState<"sheet" | "cards">("sheet");
 
@@ -150,7 +153,7 @@ export function StaffReportCard({
     return { totalSales, totalRowPayroll, days, transport, adjNum, grandTotal };
   }, [rows, staff.commissionRate, staff.transportFeePerDay, adjustment]);
 
-  // スタッフへ送る給与明細テキストを生成
+  // スタッフへ送る給与明細テキストを生成（コピー用）
   const buildPayrollText = () => {
     const lines: string[] = [];
     lines.push(`【${year}年${month}月 給与明細】`);
@@ -158,10 +161,9 @@ export function StaffReportCard({
     lines.push("");
 
     rows.forEach((r) => {
-      const typeLabel = r.paymentType === "一括" && r.installments ? `一括(${r.installments}回)` : r.paymentType;
       lines.push(
         `・${r.dateLabel} ${r.customerName}様` +
-          `\n　${r.content} [${typeLabel}]` +
+          `\n　${r.content} [${r.paymentType}]` +
           `\n　売上 ¥${r.perVisitAmount.toLocaleString()} → 給与 ¥${r.rowPayroll.toLocaleString()}`
       );
     });
@@ -179,6 +181,63 @@ export function StaffReportCard({
     lines.push("━━━━━━━━━━━━━━");
     lines.push("ご確認のほどよろしくお願いいたします！😊");
     return lines.join("\n");
+  };
+
+  // 画像送信時の短い添え文
+  const buildImageCaption = () => {
+    return [
+      `【${year}年${month}月 給与明細】`,
+      `${staff.name}様、今月もお疲れ様でした！✨`,
+      `今月分の明細画像をお送りいたします（総支給：¥${summary.grandTotal.toLocaleString()}）。`,
+      `ご確認のほどよろしくお願いいたします！😊`,
+    ].join("\n");
+  };
+
+  const generateTableImageBlob = async () => {
+    return await renderPayrollTableImage({
+      year,
+      month,
+      staffName: staff.name,
+      commissionRate: staff.commissionRate,
+      rows: rows.map((r) => ({
+        dateLabel: r.dateLabel,
+        customerName: r.customerName,
+        content: r.content,
+        paymentType: r.paymentType,
+        paymentMethod: r.paymentMethod,
+        totalAmount: r.totalAmount,
+        perVisitAmount: r.perVisitAmount,
+        rowPayroll: r.rowPayroll,
+      })),
+      totalSales: summary.totalSales,
+      totalRowPayroll: summary.totalRowPayroll,
+      days: summary.days,
+      transport: summary.transport,
+      adjNum: summary.adjNum,
+      adjustmentMemo,
+      grandTotal: summary.grandTotal,
+    });
+  };
+
+  const handleDownloadImage = async () => {
+    setIsDownloading(true);
+    try {
+      const blob = await generateTableImageBlob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `給与明細_${year}年${month}月_${staff.name}.png`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success("明細画像を保存しました！");
+    } catch (err: any) {
+      console.error("Download payroll image error:", err);
+      toast.error(err?.message || "画像の保存に失敗しました");
+    } finally {
+      setIsDownloading(false);
+    }
   };
 
   const handleCopyText = async () => {
@@ -199,7 +258,7 @@ export function StaffReportCard({
     }
     if (
       !window.confirm(
-        `${staff.name}さんのLINE宛に ${year}年${month}月分の給与明細（総支給 ¥${summary.grandTotal.toLocaleString()}）を送信してよろしいですか？`
+        `${staff.name}さんのLINE宛に ${year}年${month}月分の給与明細画像（総支給 ¥${summary.grandTotal.toLocaleString()}）を送信してよろしいですか？`
       )
     ) {
       return;
@@ -207,14 +266,52 @@ export function StaffReportCard({
 
     setIsSending(true);
     try {
-      const res = await sendPayrollLineMessage(staff.lineUserId, staff.name, buildPayrollText());
+      // 1. 表のPNG画像を生成
+      const blob = await generateTableImageBlob();
+
+      // 2. Supabase Storage へアップロードして公開URLを取得
+      const supabaseBrowser = createClient();
+      const randomKey = Math.random().toString(36).slice(2, 10);
+      const filePath = `payroll/${year}-${String(month).padStart(2, "0")}/${Date.now()}-${randomKey}.png`;
+
+      const { data: uploadData, error: uploadError } = await supabaseBrowser.storage
+        .from("treatment-images")
+        .upload(filePath, blob, {
+          contentType: "image/png",
+          upsert: false,
+        });
+
+      if (uploadError || !uploadData?.path) {
+        console.error("Payroll image upload error:", uploadError);
+        toast.error("明細画像のアップロードに失敗しました");
+        return;
+      }
+
+      const { data: publicUrlData } = supabaseBrowser.storage
+        .from("treatment-images")
+        .getPublicUrl(uploadData.path);
+
+      const imageUrl = publicUrlData?.publicUrl;
+      if (!imageUrl) {
+        toast.error("明細画像のURL取得に失敗しました");
+        return;
+      }
+
+      // 3. LINE Messaging API 経由で画像＋添え文を送信
+      const res = await sendPayrollLineImage(
+        staff.lineUserId,
+        staff.name,
+        imageUrl,
+        buildImageCaption()
+      );
       if (res.success) {
-        toast.success(`${staff.name}さんへ給与明細をLINE送信しました！✨`);
+        toast.success(`${staff.name}さんへ給与明細を画像でLINE送信しました！✨`);
       } else {
         toast.error(res.error || "LINE送信に失敗しました");
       }
-    } catch {
-      toast.error("送信中にエラーが発生しました");
+    } catch (err: any) {
+      console.error("Send payroll LINE image error:", err);
+      toast.error(err?.message || "送信中にエラーが発生しました");
     } finally {
       setIsSending(false);
     }
@@ -307,13 +404,11 @@ export function StaffReportCard({
                       <th className="py-2 px-2.5 border-r border-gray-300 text-center">内容</th>
                       <th className="py-2 px-2 border-r border-gray-300 text-center">支払形式</th>
                       <th className="py-2 px-2 border-r border-gray-300 text-center">支払方法</th>
-                      <th className="py-2 px-2 border-r border-gray-300 text-center">〇回目</th>
                       <th className="py-2 px-2.5 border-r border-gray-300 text-right">支払い額</th>
                       <th className="py-2 px-2.5 border-r border-gray-300 text-right">金額/回</th>
-                      <th className="py-2 px-2.5 border-r border-gray-300 text-right bg-purple-50/70">
+                      <th className="py-2 px-2.5 text-right bg-purple-50/70">
                         給与({Math.round(staff.commissionRate * 100)}%)
                       </th>
-                      <th className="py-2 px-2 text-center">分割</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-300">
@@ -325,7 +420,7 @@ export function StaffReportCard({
                         <td className="py-1.5 px-2.5 border-r border-gray-300 text-center font-bold text-gray-900">
                           {r.customerName}
                         </td>
-                        <td className="py-1.5 px-2.5 border-r border-gray-300 text-center text-gray-700 max-w-[160px] truncate">
+                        <td className="py-1.5 px-2.5 border-r border-gray-300 text-center text-gray-700 max-w-[180px] truncate">
                           {r.content}
                         </td>
                         <td className="py-1.5 px-2 border-r border-gray-300 text-center text-gray-700">
@@ -334,78 +429,68 @@ export function StaffReportCard({
                         <td className="py-1.5 px-2 border-r border-gray-300 text-center text-gray-600">
                           {r.paymentMethod}
                         </td>
-                        <td className="py-1.5 px-2 border-r border-gray-300 text-center tabular-nums text-gray-700">
-                          {r.visitCount}
-                        </td>
                         <td className="py-1.5 px-2.5 border-r border-gray-300 text-right tabular-nums text-gray-700">
                           ¥{r.totalAmount.toLocaleString()}
                         </td>
                         <td className="py-1.5 px-2.5 border-r border-gray-300 text-right tabular-nums font-bold text-gray-900">
                           ¥{r.perVisitAmount.toLocaleString()}
                         </td>
-                        <td className="py-1.5 px-2.5 border-r border-gray-300 text-right tabular-nums font-black text-gray-900 bg-purple-50/30">
+                        <td className="py-1.5 px-2.5 text-right tabular-nums font-black text-gray-900 bg-purple-50/30">
                           ¥{r.rowPayroll.toLocaleString()}
-                        </td>
-                        <td className="py-1.5 px-2 text-center tabular-nums text-gray-600">
-                          {r.installments}
                         </td>
                       </tr>
                     ))}
                     {rows.length === 0 && (
                       <tr>
-                        <td colSpan={10} className="py-8 text-center text-gray-400 font-bold">
+                        <td colSpan={8} className="py-8 text-center text-gray-400 font-bold">
                           対象月の施術データはありません
                         </td>
                       </tr>
                     )}
                   </tbody>
 
-                  {/* 合計・交通費・調整・総支給（添付のスプレッドシート下部と完全同構成） */}
+                  {/* 合計・交通費・調整・総支給（スプレッドシート下部と同構成） */}
                   <tfoot className="border-t-2 border-gray-800 bg-white">
                     <tr className="border-b border-gray-300">
-                      <td colSpan={6} className="bg-gray-50/40 border-r border-gray-300" />
+                      <td colSpan={5} className="bg-gray-50/40 border-r border-gray-300" />
                       <td className="py-2 px-2.5 border-r border-gray-300 font-black text-gray-800">合計</td>
                       <td className="py-2 px-2.5 border-r border-gray-300 text-right font-black tabular-nums text-gray-900">
                         ¥{summary.totalSales.toLocaleString()}
                       </td>
-                      <td className="py-2 px-2.5 border-r border-gray-300 text-right font-black tabular-nums text-gray-900 bg-purple-50/40">
+                      <td className="py-2 px-2.5 text-right font-black tabular-nums text-gray-900 bg-purple-50/40">
                         ¥{summary.totalRowPayroll.toLocaleString()}
                       </td>
-                      <td className="bg-gray-50/40" />
                     </tr>
                     <tr className="border-b border-gray-300">
-                      <td colSpan={6} className="bg-gray-50/40 border-r border-gray-300" />
+                      <td colSpan={5} className="bg-gray-50/40 border-r border-gray-300" />
                       <td className="py-2 px-2.5 border-r border-gray-300 font-black text-gray-800">交通費</td>
                       <td className="py-2 px-2.5 border-r border-gray-300 text-right font-bold tabular-nums text-gray-700">
                         {summary.days}日
                       </td>
-                      <td className="py-2 px-2.5 border-r border-gray-300 text-right font-black tabular-nums text-gray-900 bg-purple-50/40">
+                      <td className="py-2 px-2.5 text-right font-black tabular-nums text-gray-900 bg-purple-50/40">
                         ¥{summary.transport.toLocaleString()}
                       </td>
-                      <td className="bg-gray-50/40" />
                     </tr>
                     {summary.adjNum !== 0 && (
                       <tr className="border-b border-gray-300">
-                        <td colSpan={6} className="bg-gray-50/40 border-r border-gray-300" />
+                        <td colSpan={5} className="bg-gray-50/40 border-r border-gray-300" />
                         <td className="py-2 px-2.5 border-r border-gray-300 font-black text-gray-800">
                           {adjustmentMemo || "調整・手当"}
                         </td>
                         <td className="py-2 px-2.5 border-r border-gray-300 text-right text-gray-400">-</td>
-                        <td className="py-2 px-2.5 border-r border-gray-300 text-right font-black tabular-nums text-gray-900 bg-purple-50/40">
+                        <td className="py-2 px-2.5 text-right font-black tabular-nums text-gray-900 bg-purple-50/40">
                           {summary.adjNum > 0 ? "+" : ""}¥{summary.adjNum.toLocaleString()}
                         </td>
-                        <td className="bg-gray-50/40" />
                       </tr>
                     )}
-                    <tr className="bg-slate-900 text-white">
-                      <td colSpan={6} className="bg-gray-50/40 border-r border-gray-300" />
-                      <td colSpan={2} className="py-2.5 px-2.5 border-r border-slate-700 font-black text-sm">
+                    <tr>
+                      <td colSpan={5} className="bg-gray-50/40 border-r border-gray-300" />
+                      <td colSpan={2} className="py-2.5 px-2.5 border-r border-slate-700 font-black text-sm bg-slate-900 text-white">
                         総支給
                       </td>
-                      <td className="py-2.5 px-2.5 border-r border-slate-700 text-right font-black text-base tabular-nums">
+                      <td className="py-2.5 px-2.5 text-right font-black text-base tabular-nums bg-slate-900 text-white">
                         ¥{summary.grandTotal.toLocaleString()}
                       </td>
-                      <td className="bg-gray-50/40" />
                     </tr>
                   </tfoot>
                 </table>
@@ -422,7 +507,6 @@ export function StaffReportCard({
                         <span>{r.dateLabel}</span>
                         <span className="bg-white border px-1.5 py-0.5 rounded text-[10px]">
                           {r.paymentType}
-                          {r.installments ? `(${r.installments}回)` : ""}
                         </span>
                       </div>
                       <div className="font-black text-sm text-gray-900 mt-0.5">
@@ -467,12 +551,27 @@ export function StaffReportCard({
             </div>
           </div>
 
-          {/* フッターアクション（コピー / 本人にLINE送信） */}
+          {/* フッターアクション（画像保存 / コピー / 本人に画像でLINE送信） */}
           <div className="px-4 py-3 bg-slate-50 border-t border-gray-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
             <p className="text-[11px] font-bold text-gray-400">
-              ※上の表をそのままスクショしても、下のボタンからLINEで直接送ることもできます
+              ※右のボタンから上の明細表をそのまま画像にしてLINE送信できます
             </p>
-            <div className="flex items-center gap-2 ml-auto">
+            <div className="flex flex-wrap items-center gap-2 ml-auto">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isDownloading}
+                onClick={handleDownloadImage}
+                className="font-bold text-xs h-9 px-3 bg-white"
+              >
+                {isDownloading ? (
+                  <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                ) : (
+                  <Download className="w-3.5 h-3.5 mr-1.5" />
+                )}
+                画像保存
+              </Button>
               <Button
                 type="button"
                 variant="outline"
@@ -481,7 +580,7 @@ export function StaffReportCard({
                 className="font-bold text-xs h-9 px-3 bg-white"
               >
                 {isCopied ? <Check className="w-3.5 h-3.5 mr-1.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5 mr-1.5" />}
-                {isCopied ? "コピー完了" : "テキストをコピー"}
+                {isCopied ? "コピー完了" : "テキストコピー"}
               </Button>
               <Button
                 type="button"
@@ -496,12 +595,12 @@ export function StaffReportCard({
                 {isSending ? (
                   <>
                     <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
-                    送信中...
+                    画像送信中...
                   </>
                 ) : (
                   <>
                     <MessageCircle className="w-3.5 h-3.5 mr-1.5 fill-current" />
-                    {staff.name}さんへLINEで送信
+                    {staff.name}さんへ画像でLINE送信
                   </>
                 )}
               </Button>
