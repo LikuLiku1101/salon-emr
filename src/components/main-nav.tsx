@@ -3,7 +3,7 @@
 import { LoadingLink } from "@/components/loading-link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
-import { LayoutDashboard, Users, CalendarDays, User, LogOut, TrendingUp } from "lucide-react";
+import { LayoutDashboard, Users, CalendarDays, User, LogOut, TrendingUp, FileText } from "lucide-react";
 import { logout } from "@/app/login/actions";
 import { createClient } from "@/utils/supabase/client";
 
@@ -11,6 +11,7 @@ const navItems = [
   { name: "ダッシュボード", href: "/", icon: LayoutDashboard },
   { name: "顧客・管理", href: "/customers", icon: Users },
   { name: "予約・カルテ", href: "/treatments", icon: CalendarDays },
+  { name: "施術明細", href: "/my-payroll", icon: FileText },
   { name: "経営者用", href: "/dashboard", icon: TrendingUp },
 ];
 

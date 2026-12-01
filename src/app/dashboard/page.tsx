@@ -72,8 +72,13 @@ export default async function DashboardPage({
   const lastDayNum = new Date(currentYear, currentMonth, 0).getDate();
   const lastDay = `${currentYear}-${mm}-${String(lastDayNum).padStart(2, '0')}`;
 
-  // 1. 今月の全カルテ・全契約情報・スタッフ一覧を並列取得
-  const [{ data: allTreatments }, { data: allContracts }, { data: staffRows }] = await Promise.all([
+  // 1. 今月の全カルテ・全契約情報・スタッフ一覧・当月の請求書ステータスを並列取得
+  const [
+    { data: allTreatments },
+    { data: allContracts },
+    { data: staffRows },
+    { data: monthInvoices },
+  ] = await Promise.all([
     supabase
       .from("treatments")
       .select("id, customer_id, contract_id, visit_count, payment_amount, payment_status, payment_method, status, cancellation_fee, visit_date, reserved_content, staff(id, name, line_user_id), customers(name, gender), contracts(total_amount, installments, course_name), treatment_details(body_part)")
@@ -86,14 +91,28 @@ export default async function DashboardPage({
       .order("created_at", { ascending: false }),
     supabase
       .from("staff")
-      .select("id, name, line_user_id")
+      .select("id, name, line_user_id"),
+    supabase
+      .from("staff_invoices")
+      .select("id, staff_id, staff_name, invoice_number, status, adjustment_amount, adjustment_memo, grand_total, staff_comment, pdf_url, image_url, requested_at, approved_at, paid_at")
+      .eq("year", currentYear)
+      .eq("month", currentMonth),
   ]);
 
   const staffLineIdByName: Record<string, string | null> = {};
+  const staffIdByName: Record<string, string> = {};
   staffRows?.forEach((s: any) => {
     if (s.name) {
       staffLineIdByName[s.name] = s.line_user_id || null;
+      staffIdByName[s.name] = s.id;
     }
+  });
+
+  const invoiceByStaffId: Record<string, any> = {};
+  const invoiceByStaffName: Record<string, any> = {};
+  monthInvoices?.forEach((inv: any) => {
+    if (inv.staff_id) invoiceByStaffId[inv.staff_id] = inv;
+    if (inv.staff_name) invoiceByStaffName[inv.staff_name] = inv;
   });
 
   // 顧客ごとの最新契約マップを作成（フォールバック用）
@@ -242,7 +261,11 @@ export default async function DashboardPage({
       displayTotalPayroll += payroll;
       displayTotalTransport += transport;
       
+      const staffId = staffIdByName[staffName] || null;
+      const invoice = (staffId ? invoiceByStaffId[staffId] : null) || invoiceByStaffName[staffName] || null;
+
       return {
+        id: staffId,
         name: staffName,
         sales,
         days,
@@ -251,6 +274,7 @@ export default async function DashboardPage({
         commissionRate: config.commissionRate,
         transportFeePerDay: config.transportFee,
         lineUserId: staffLineIdByName[staffName] || null,
+        invoice,
       };
     })
     .sort((a, b) => b.sales - a.sales);

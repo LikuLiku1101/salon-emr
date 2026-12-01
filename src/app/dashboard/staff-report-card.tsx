@@ -5,9 +5,24 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { FileText, MessageCircle, Copy, Check, Loader2, List, TableProperties, Download } from "lucide-react";
+import {
+  FileText,
+  MessageCircle,
+  Copy,
+  Check,
+  Loader2,
+  List,
+  TableProperties,
+  Download,
+  Send,
+  Clock,
+  CheckCircle2,
+  AlertTriangle,
+  ExternalLink,
+  BadgeCheck,
+} from "lucide-react";
 import { toast } from "sonner";
-import { sendPayrollLineImage } from "./actions";
+import { sendPayrollLineImage, requestStaffApproval, markInvoicePaid } from "./actions";
 import { renderPayrollTableImage } from "./payroll-image";
 import { createClient } from "@/utils/supabase/client";
 import { cn } from "@/lib/utils";
@@ -30,6 +45,7 @@ export function StaffReportCard({
   today,
 }: {
   staff: {
+    id: string | null;
     name: string;
     sales: number;
     days: number;
@@ -38,6 +54,20 @@ export function StaffReportCard({
     commissionRate: number;
     transportFeePerDay: number;
     lineUserId: string | null;
+    invoice: {
+      id: string;
+      invoice_number: string;
+      status: "requested" | "revision_requested" | "approved" | "paid" | string;
+      adjustment_amount: number;
+      adjustment_memo: string | null;
+      grand_total: number;
+      staff_comment: string | null;
+      pdf_url: string | null;
+      image_url: string | null;
+      requested_at: string | null;
+      approved_at: string | null;
+      paid_at: string | null;
+    } | null;
   };
   reservations: any[];
   activeTab: string;
@@ -46,12 +76,19 @@ export function StaffReportCard({
   today: string;
 }) {
   const [isOpen, setIsOpen] = useState(false);
-  const [adjustment, setAdjustment] = useState<string>("0");
-  const [adjustmentMemo, setAdjustmentMemo] = useState<string>("");
+  const [adjustment, setAdjustment] = useState<string>(
+    staff.invoice?.adjustment_amount ? String(staff.invoice.adjustment_amount) : "0"
+  );
+  const [adjustmentMemo, setAdjustmentMemo] = useState<string>(
+    staff.invoice?.adjustment_memo || ""
+  );
   const [isSending, setIsSending] = useState(false);
+  const [isRequesting, setIsRequesting] = useState(false);
+  const [isMarkingPaid, setIsMarkingPaid] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
   const [viewMode, setViewMode] = useState<"sheet" | "cards">("sheet");
+  const invoice = staff.invoice;
 
   const rows = useMemo(() => {
     const filtered = reservations.filter((r) => {
@@ -317,6 +354,148 @@ export function StaffReportCard({
     }
   };
 
+  // スタッフへ「確認依頼」を送信（DBに確定スナップショット保存 → アプリ承認可能に＆LINE通知）
+  const handleRequestApproval = async () => {
+    if (!staff.id) {
+      toast.error(`${staff.name}さんのスタッフIDが見つかりません`);
+      return;
+    }
+    const actionLabel = invoice ? "内容を更新して再依頼" : "確認依頼を送信";
+    if (
+      !window.confirm(
+        `${staff.name}さんへ ${year}年${month}月分の施術明細（総支払額 ¥${summary.grandTotal.toLocaleString()}）の${actionLabel}してよろしいですか？\n\nスタッフ専用画面で承認できるようになり、LINEにも通知が届きます。`
+      )
+    ) {
+      return;
+    }
+
+    setIsRequesting(true);
+    try {
+      // 明細表画像を生成してアップロード（失敗しても依頼自体は続行）
+      let statementImageUrl: string | null = null;
+      try {
+        const blob = await generateTableImageBlob();
+        const supabaseBrowser = createClient();
+        const randomKey = Math.random().toString(36).slice(2, 10);
+        const filePath = `payroll/${year}-${String(month).padStart(2, "0")}/${Date.now()}-${randomKey}.png`;
+        const { data: uploadData } = await supabaseBrowser.storage
+          .from("treatment-images")
+          .upload(filePath, blob, { contentType: "image/png", upsert: false });
+        if (uploadData?.path) {
+          statementImageUrl =
+            supabaseBrowser.storage.from("treatment-images").getPublicUrl(uploadData.path).data
+              ?.publicUrl || null;
+        }
+      } catch (imgErr) {
+        console.warn("Statement image generation skipped:", imgErr);
+      }
+
+      const res = await requestStaffApproval({
+        staffId: staff.id,
+        staffName: staff.name,
+        staffLineUserId: staff.lineUserId,
+        year,
+        month,
+        commissionRate: staff.commissionRate,
+        transportFeePerDay: staff.transportFeePerDay,
+        workDays: summary.days,
+        totalSales: summary.totalSales,
+        payrollAmount: summary.totalRowPayroll,
+        transportAmount: summary.transport,
+        adjustmentAmount: summary.adjNum,
+        adjustmentMemo,
+        grandTotal: summary.grandTotal,
+        items: rows.map((r) => ({
+          dateLabel: r.dateLabel,
+          customerName: r.customerName,
+          content: r.content,
+          paymentType: r.paymentType,
+          paymentMethod: r.paymentMethod,
+          totalAmount: r.totalAmount,
+          perVisitAmount: r.perVisitAmount,
+          rowPayroll: r.rowPayroll,
+        })),
+        statementImageUrl,
+      });
+
+      if (res.success) {
+        if (res.warning) {
+          toast.warning(res.warning);
+        } else {
+          toast.success(`${staff.name}さんへ確認依頼をLINE送信しました！✨`);
+        }
+      } else {
+        toast.error(res.error || "確認依頼の送信に失敗しました");
+      }
+    } catch (err: any) {
+      console.error("Request approval error:", err);
+      toast.error(err?.message || "確認依頼の送信中にエラーが発生しました");
+    } finally {
+      setIsRequesting(false);
+    }
+  };
+
+  const handleMarkPaid = async () => {
+    if (!invoice?.id) return;
+    if (!window.confirm(`${staff.name}さん（${year}年${month}月分）を「振込済」にしますか？`)) {
+      return;
+    }
+    setIsMarkingPaid(true);
+    try {
+      const res = await markInvoicePaid(invoice.id);
+      if (res.success) {
+        toast.success("振込済みに更新しました！");
+      } else {
+        toast.error(res.error || "更新に失敗しました");
+      }
+    } finally {
+      setIsMarkingPaid(false);
+    }
+  };
+
+  const renderStatusBadge = () => {
+    if (!invoice) {
+      return (
+        <span className="text-[10px] font-bold text-gray-500 bg-gray-200/70 px-2 py-0.5 rounded-full">
+          未依頼
+        </span>
+      );
+    }
+    if (invoice.status === "requested") {
+      return (
+        <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+          <Clock className="w-3 h-3" />
+          スタッフ確認待ち
+        </span>
+      );
+    }
+    if (invoice.status === "revision_requested") {
+      return (
+        <span className="text-[10px] font-bold text-red-700 bg-red-100 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+          <AlertTriangle className="w-3 h-3" />
+          修正依頼あり
+        </span>
+      );
+    }
+    if (invoice.status === "approved") {
+      return (
+        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+          <CheckCircle2 className="w-3 h-3" />
+          承認済・請求書受領
+        </span>
+      );
+    }
+    if (invoice.status === "paid") {
+      return (
+        <span className="text-[10px] font-bold text-blue-700 bg-blue-100 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+          <BadgeCheck className="w-3 h-3" />
+          振込済
+        </span>
+      );
+    }
+    return null;
+  };
+
   return (
     <>
       <div
@@ -324,17 +503,42 @@ export function StaffReportCard({
         className="p-4 bg-gray-50 rounded-xl border border-gray-100 space-y-2 cursor-pointer hover:bg-white hover:shadow-md hover:border-[var(--salon-purple)]/30 transition-all active:scale-[0.98] group"
       >
         <div className="flex justify-between items-center mb-1">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="font-bold text-gray-800 text-lg">{staff.name}</span>
             <span className="text-[10px] font-bold text-[var(--salon-purple)] bg-[var(--salon-purple)]/10 px-2 py-0.5 rounded-full flex items-center gap-1 group-hover:bg-[var(--salon-purple)] group-hover:text-white transition-colors">
               <FileText className="w-3 h-3" />
               施術明細を開く
             </span>
+            {renderStatusBadge()}
           </div>
           <span className="text-xs font-bold text-gray-400 text-right">
             売上: ¥{staff.sales.toLocaleString()} <br className="sm:hidden" />({staff.days}日出勤)
           </span>
         </div>
+        {invoice?.status === "revision_requested" && invoice.staff_comment && (
+          <div className="text-xs font-bold text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-1.5">
+            スタッフコメント：{invoice.staff_comment}
+          </div>
+        )}
+        {(invoice?.status === "approved" || invoice?.status === "paid") && invoice.pdf_url && (
+          <div
+            className="flex items-center justify-between gap-2 bg-emerald-50/80 border border-emerald-200 rounded-lg px-3 py-1.5 text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <span className="font-bold text-emerald-800">
+              請求書 {invoice.invoice_number}（¥{invoice.grand_total.toLocaleString()}）
+            </span>
+            <a
+              href={invoice.pdf_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-black text-emerald-700 hover:underline shrink-0"
+            >
+              PDFを開く
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
+        )}
         <div className="flex justify-between items-center text-sm">
           <span className="text-gray-600 font-bold">給与 (歩合 {Math.round(staff.commissionRate * 100)}%)</span>
           <span className="font-bold">¥{staff.payroll.toLocaleString()}</span>
@@ -394,6 +598,66 @@ export function StaffReportCard({
 
           {/* 明細本体（スクショしやすい綺麗な表レイアウト） */}
           <div className="p-3 sm:p-5 overflow-y-auto flex-1 space-y-4 bg-white">
+            {/* 承認ステータス・請求書受領バナー */}
+            {invoice && (
+              <div
+                className={cn(
+                  "p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs",
+                  invoice.status === "revision_requested"
+                    ? "bg-red-50 border-red-200 text-red-800"
+                    : invoice.status === "approved" || invoice.status === "paid"
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-900"
+                    : "bg-amber-50 border-amber-200 text-amber-900"
+                )}
+              >
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2 font-black">
+                    {renderStatusBadge()}
+                    <span>請求書番号: {invoice.invoice_number}</span>
+                  </div>
+                  {invoice.status === "revision_requested" && invoice.staff_comment && (
+                    <p className="font-bold mt-1">修正依頼内容：{invoice.staff_comment}</p>
+                  )}
+                  {invoice.status === "requested" && (
+                    <p className="font-bold text-[11px] opacity-80">
+                      スタッフ専用画面で確認依頼を公開中です。調整後に「再依頼」することもできます。
+                    </p>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  {invoice.pdf_url && (
+                    <a
+                      href={invoice.pdf_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white font-black hover:bg-slate-800 transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      請求書PDFを開く
+                    </a>
+                  )}
+                  {invoice.status === "approved" && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={isMarkingPaid}
+                      onClick={handleMarkPaid}
+                      className="h-8 px-3 text-xs font-black bg-blue-600 hover:bg-blue-700 text-white"
+                    >
+                      {isMarkingPaid ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <>
+                          <BadgeCheck className="w-3.5 h-3.5 mr-1" />
+                          振込済にする
+                        </>
+                      )}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+
             {viewMode === "sheet" ? (
               <div className="overflow-x-auto border-2 border-gray-800 rounded-sm bg-white">
                 <table className="w-full text-xs border-collapse whitespace-nowrap">
@@ -551,24 +815,21 @@ export function StaffReportCard({
             </div>
           </div>
 
-          {/* フッターアクション（画像保存 / コピー / 本人に画像でLINE送信） */}
+          {/* フッターアクション（画像保存 / コピー / 確認依頼送信 / 画像のみLINE送信） */}
           <div className="px-4 py-3 bg-slate-50 border-t border-gray-200 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <p className="text-[11px] font-bold text-gray-400">
-              ※右のボタンから上の明細表をそのまま画像にしてLINE送信できます
-            </p>
-            <div className="flex flex-wrap items-center gap-2 ml-auto">
+            <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 disabled={isDownloading}
                 onClick={handleDownloadImage}
-                className="font-bold text-xs h-9 px-3 bg-white"
+                className="font-bold text-xs h-9 px-2.5 bg-white"
               >
                 {isDownloading ? (
-                  <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                  <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />
                 ) : (
-                  <Download className="w-3.5 h-3.5 mr-1.5" />
+                  <Download className="w-3.5 h-3.5 mr-1" />
                 )}
                 画像保存
               </Button>
@@ -577,34 +838,52 @@ export function StaffReportCard({
                 variant="outline"
                 size="sm"
                 onClick={handleCopyText}
-                className="font-bold text-xs h-9 px-3 bg-white"
+                className="font-bold text-xs h-9 px-2.5 bg-white"
               >
-                {isCopied ? <Check className="w-3.5 h-3.5 mr-1.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5 mr-1.5" />}
-                {isCopied ? "コピー完了" : "テキストコピー"}
+                {isCopied ? <Check className="w-3.5 h-3.5 mr-1 text-emerald-500" /> : <Copy className="w-3.5 h-3.5 mr-1" />}
+                {isCopied ? "完了" : "コピー"}
               </Button>
               <Button
                 type="button"
+                variant="outline"
                 size="sm"
                 disabled={isSending || !staff.lineUserId}
                 onClick={handleSendLine}
                 className={cn(
-                  "font-black text-xs h-9 px-4 bg-[#06C755] hover:bg-[#05b34c] text-white shadow-sm",
+                  "font-bold text-xs h-9 px-2.5 bg-white text-[#06C755] border-[#06C755]/40 hover:bg-[#06C755]/10",
                   !staff.lineUserId && "opacity-40 cursor-not-allowed"
                 )}
               >
                 {isSending ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
-                    画像送信中...
-                  </>
+                  <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />
                 ) : (
-                  <>
-                    <MessageCircle className="w-3.5 h-3.5 mr-1.5 fill-current" />
-                    {staff.name}さんへ画像でLINE送信
-                  </>
+                  <MessageCircle className="w-3.5 h-3.5 mr-1 fill-current" />
                 )}
+                画像のみLINE
               </Button>
             </div>
+            <Button
+              type="button"
+              size="sm"
+              disabled={isRequesting || !staff.id}
+              onClick={handleRequestApproval}
+              className={cn(
+                "font-black text-xs h-9 px-4 bg-[var(--salon-purple)] hover:bg-[var(--salon-purple)]/90 text-white shadow-sm ml-auto",
+                !staff.id && "opacity-40 cursor-not-allowed"
+              )}
+            >
+              {isRequesting ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                  確認依頼を送信中...
+                </>
+              ) : (
+                <>
+                  <Send className="w-3.5 h-3.5 mr-1.5" />
+                  {invoice ? `${staff.name}さんへ再依頼を送る` : `${staff.name}さんへ確認依頼を送る`}
+                </>
+              )}
+            </Button>
           </div>
         </DialogContent>
       </Dialog>
