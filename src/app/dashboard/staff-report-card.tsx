@@ -94,12 +94,8 @@ export function StaffReportCard({
     const filtered = reservations.filter((r) => {
       const rStaffName = Array.isArray(r.staff) ? r.staff[0]?.name : (r.staff as any)?.name || "担当不明";
       if (rStaffName !== staff.name) return false;
-      if (activeTab === "actual") {
-        // 確定分のみの場合は、ダッシュボード集計と同じ isActual 条件のみ表示
-        return Boolean(r.isActual);
-      }
-      // 見込み込みタブの場合は、確定分＋今日以降の未確定予約（キャンセル除く）を表示
-      return Boolean(r.isActual) || (r.status !== "キャンセル" && !!r.visit_date && r.visit_date >= today);
+      // 施術明細には、まだ施術していない予定は記載せず「確定済みの実績」のみ表示する
+      return Boolean(r.isActual);
     });
 
     return filtered
@@ -865,11 +861,11 @@ export function StaffReportCard({
             <Button
               type="button"
               size="sm"
-              disabled={isRequesting || !staff.id}
+              disabled={isRequesting || !staff.id || (rows.length === 0 && summary.adjNum === 0)}
               onClick={handleRequestApproval}
               className={cn(
                 "font-black text-xs h-9 px-4 bg-[var(--salon-purple)] hover:bg-[var(--salon-purple)]/90 text-white shadow-sm ml-auto",
-                !staff.id && "opacity-40 cursor-not-allowed"
+                (!staff.id || (rows.length === 0 && summary.adjNum === 0)) && "opacity-40 cursor-not-allowed"
               )}
             >
               {isRequesting ? (
