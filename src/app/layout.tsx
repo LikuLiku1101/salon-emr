@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { MainNav } from "@/components/main-nav";
 import { createClient } from "@/utils/supabase/server";
+import { Toaster } from "sonner";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -63,6 +64,7 @@ export default async function RootLayout({
       >
         {user && <MainNav staffName={staffName} />}
         <main>{children}</main>
+        <Toaster position="top-center" richColors />
       </body>
     </html>
   );

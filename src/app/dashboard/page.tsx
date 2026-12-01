@@ -59,13 +59,18 @@ export default async function DashboardPage({
   const supabase = await createClient();
   const resolvedParams = await searchParams;
   
-  const currentYear = resolvedParams.year ? parseInt(resolvedParams.year as string) : new Date().getFullYear();
-  const currentMonth = resolvedParams.month ? parseInt(resolvedParams.month as string) : new Date().getMonth() + 1;
+  // JST基準で今日の日付を取得
+  const nowJst = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Tokyo" }));
+  const today = `${nowJst.getFullYear()}-${String(nowJst.getMonth() + 1).padStart(2, '0')}-${String(nowJst.getDate()).padStart(2, '0')}`;
+
+  const currentYear = resolvedParams.year ? parseInt(resolvedParams.year as string) : nowJst.getFullYear();
+  const currentMonth = resolvedParams.month ? parseInt(resolvedParams.month as string) : nowJst.getMonth() + 1;
   
   // yyyy-mm-dd 形式で初日と末日を計算（タイムゾーンの影響を避けるため手動でパディング）
   const mm = String(currentMonth).padStart(2, '0');
   const firstDay = `${currentYear}-${mm}-01`;
-  const lastDay = new Date(currentYear, currentMonth, 0).toISOString().split('T')[0];
+  const lastDayNum = new Date(currentYear, currentMonth, 0).getDate();
+  const lastDay = `${currentYear}-${mm}-${String(lastDayNum).padStart(2, '0')}`;
 
   // 1. 今月の全カルテ・全契約情報・スタッフ一覧を並列取得
   const [{ data: allTreatments }, { data: allContracts }, { data: staffRows }] = await Promise.all([
@@ -103,8 +108,6 @@ export default async function DashboardPage({
   const staffWorkDays: Record<string, Set<string>> = {};
   let totalSales = 0;
 
-  const today = new Date().toISOString().split('T')[0];
-
   allTreatments?.forEach(t => {
     // 紐付いている契約、またはその顧客の契約を取得
     const linkedContract = Array.isArray(t.contracts) ? t.contracts[0] : (t.contracts as any);
@@ -115,14 +118,29 @@ export default async function DashboardPage({
 
     const contractTotal = activeContract?.total_amount || 0;
     const contractInstallments = activeContract?.installments || 1;
-    
-    let amount = t.status === 'キャンセル'
-      ? ((t as any).cancellation_fee || 0)
-      : (t.payment_amount || 0);
-    
-    // 一括支払い（本日一括・一括支払い済み）の場合、コース単価（契約金額÷回数）を歩合・売上計算に適用
-    if (t.status !== 'キャンセル' && contractTotal > 0 && contractInstallments > 1 && (t.payment_status || '').includes('一括')) {
-      amount = Math.floor(contractTotal / contractInstallments);
+    const isCancelled = t.status === 'キャンセル';
+    const isPastOrToday = !!t.visit_date && t.visit_date <= today;
+    const hasTreatmentRecord = Array.isArray(t.treatment_details) && t.treatment_details.length > 0;
+    const hasPaymentInput = !!t.payment_status || (t.payment_amount != null && t.payment_amount > 0);
+
+    // 確定売上の判定：
+    // - キャンセル料が発生しているキャンセル
+    // - または、施術日が今日以前（visit_date <= today）かつ 決済・施術記録がある通常施術
+    // ※未来の予約（visit_date > today）は、一括契約や金額が先に登録されていても確定売上に含めない
+    const isActual = isCancelled
+      ? ((t as any).cancellation_fee || 0) > 0
+      : isPastOrToday && (hasPaymentInput || hasTreatmentRecord);
+
+    let amount = 0;
+    if (isActual) {
+      if (isCancelled) {
+        amount = (t as any).cancellation_fee || 0;
+      } else if (contractTotal > 0 && contractInstallments > 1 && (t.payment_status || '').includes('一括')) {
+        // 一括支払い（本日一括・一括支払い済み）の場合、コース単価（契約金額÷回数）を歩合・売上計算に適用
+        amount = Math.floor(contractTotal / contractInstallments);
+      } else {
+        amount = t.payment_amount || 0;
+      }
     }
 
     const staffName = Array.isArray(t.staff) 
@@ -139,10 +157,13 @@ export default async function DashboardPage({
       staffSales[staffName] += amount;
     }
     
-    // 出勤日数は「今日以前（すでに勤務した日）」のみカウントする
-    if (t.visit_date && t.visit_date <= today) {
+    // 出勤日数は「キャンセル以外」かつ「今日以前の実績あり」のみカウントする
+    if (isActual && !isCancelled && t.visit_date) {
       staffWorkDays[staffName].add(t.visit_date);
     }
+
+    (t as any).isActual = isActual;
+    (t as any).actualAmount = amount;
   });
 
   // 経費定数
@@ -154,14 +175,9 @@ export default async function DashboardPage({
     "須原": { commissionRate: 0.3, transportFee: 334 }
   };
 
-  let totalPayroll = 0;
-  let totalTransport = 0;
-  
-  const staffDetails = Object.keys(staffSales)
   // 2. 今月の見込み売上・データ計算
-  const searchStartDay = today > firstDay ? today : firstDay;
-
   let estimatedSales = 0;
+  let reservationCount = 0;
   let projectedTotalSales = totalSales;
   const projectedStaffSales = { ...staffSales };
   const projectedStaffWorkDays: Record<string, Set<string>> = {};
@@ -171,21 +187,22 @@ export default async function DashboardPage({
     projectedStaffWorkDays[staff] = new Set(days);
   }
 
-  // 全ての予約に projectedAmount を計算して付与し、見込み売上を計算
-  const futureReservations = allTreatments?.filter(t => t.visit_date && t.visit_date >= searchStartDay) || [];
-  const reservationCount = futureReservations.length;
-
+  // 全ての予約に projectedAmount を計算して付与し、未確定の今日以降の予約を見込み売上として集計
   if (allTreatments) {
     for (const res of (allTreatments as any[])) {
+      const isCancelled = res.status === 'キャンセル';
       const gender = Array.isArray(res.customers) ? res.customers[0]?.gender : (res.customers as any)?.gender;
       const activeContract = Array.isArray(res.contracts) ? res.contracts[0] : res.contracts;
       if (activeContract?.total_amount > 0 && activeContract?.installments > 1) {
         res.projectedAmount = Math.floor(activeContract.total_amount / activeContract.installments);
+      } else if (res.payment_amount && res.payment_amount > 0) {
+        res.projectedAmount = res.payment_amount;
       } else {
         res.projectedAmount = calculateEstimatedPrice(res.reserved_content, gender);
       }
 
-      if (res.visit_date && res.visit_date >= searchStartDay) {
+      if (!res.isActual && !isCancelled && res.visit_date && res.visit_date >= today) {
+        reservationCount += 1;
         const staffName = Array.isArray(res.staff) ? res.staff[0]?.name : (res.staff as any)?.name || "担当不明";
         const price = res.projectedAmount;
         
@@ -343,6 +360,7 @@ export default async function DashboardPage({
                     activeTab={activeTab}
                     year={currentYear}
                     month={currentMonth}
+                    today={today}
                   />
                 ))}
                 {displayStaffDetails.length === 0 && (

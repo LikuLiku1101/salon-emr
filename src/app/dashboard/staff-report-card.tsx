@@ -25,6 +25,7 @@ export function StaffReportCard({
   activeTab,
   year,
   month,
+  today,
 }: {
   staff: {
     name: string;
@@ -40,6 +41,7 @@ export function StaffReportCard({
   activeTab: string;
   year: number;
   month: number;
+  today: string;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [adjustment, setAdjustment] = useState<string>("0");
@@ -48,23 +50,22 @@ export function StaffReportCard({
   const [isCopied, setIsCopied] = useState(false);
   const [viewMode, setViewMode] = useState<"sheet" | "cards">("sheet");
 
-  const today = new Date().toISOString().split("T")[0];
-
   const rows = useMemo(() => {
     const filtered = reservations.filter((r) => {
       const rStaffName = Array.isArray(r.staff) ? r.staff[0]?.name : (r.staff as any)?.name || "担当不明";
       if (rStaffName !== staff.name) return false;
       if (activeTab === "actual") {
-        // 確定分のみの場合は今日以前、または支払い入力済みのみ
-        const hasPayment = !!r.payment_status || (r.payment_amount && r.payment_amount > 0) || (r.status === "キャンセル" && r.cancellation_fee > 0);
-        return hasPayment || (r.visit_date && r.visit_date <= today);
+        // 確定分のみの場合は、ダッシュボード集計と同じ isActual 条件のみ表示
+        return Boolean(r.isActual);
       }
-      return true;
+      // 見込み込みタブの場合は、確定分＋今日以降の未確定予約（キャンセル除く）を表示
+      return Boolean(r.isActual) || (r.status !== "キャンセル" && !!r.visit_date && r.visit_date >= today);
     });
 
     return filtered
       .map((res: any) => {
         const isCancelled = res.status === "キャンセル";
+        const isActual = Boolean(res.isActual);
         const isBulk = (res.payment_status || "").includes("一括");
         const activeContract = Array.isArray(res.contracts) ? res.contracts[0] : res.contracts;
         const installments = activeContract?.installments || 1;
@@ -80,26 +81,30 @@ export function StaffReportCard({
           content = `【キャンセル】${content}`;
         }
 
-        const isDone =
-          !isCancelled &&
-          (!!res.payment_status || (res.treatment_details && res.treatment_details.length > 0));
+        const isDone = isActual && !isCancelled;
 
         // 支払い額（総額）と1回あたり金額
         let totalAmount = 0;
         let perVisitAmount = 0;
 
-        if (isCancelled) {
-          totalAmount = res.cancellation_fee || 0;
-          perVisitAmount = totalAmount;
-        } else if (isBulk && activeContract?.total_amount > 0 && installments > 1) {
-          totalAmount = activeContract.total_amount;
-          perVisitAmount = Math.floor(activeContract.total_amount / installments);
-        } else if (res.payment_amount && res.payment_amount > 0) {
-          totalAmount = res.payment_amount;
-          perVisitAmount = res.payment_amount;
-        } else if (activeTab === "projected" && !isDone) {
-          totalAmount = res.projectedAmount || 0;
-          perVisitAmount = totalAmount;
+        if (isActual) {
+          if (isCancelled) {
+            totalAmount = res.cancellation_fee || 0;
+            perVisitAmount = totalAmount;
+          } else if (isBulk && activeContract?.total_amount > 0 && installments > 1) {
+            totalAmount = activeContract.total_amount;
+            perVisitAmount = res.actualAmount ?? Math.floor(activeContract.total_amount / installments);
+          } else {
+            totalAmount = res.actualAmount ?? res.payment_amount ?? 0;
+            perVisitAmount = totalAmount;
+          }
+        } else {
+          // 未施術の予約（見込み分）
+          perVisitAmount = res.projectedAmount || 0;
+          totalAmount =
+            activeContract?.total_amount > 0 && installments > 1
+              ? activeContract.total_amount
+              : perVisitAmount;
         }
 
         const rowPayroll = Math.floor(perVisitAmount * staff.commissionRate);
@@ -113,13 +118,19 @@ export function StaffReportCard({
           dateLabel: formatDateWithWeekday(res.visit_date),
           customerName,
           content,
-          paymentType: isCancelled ? "キャンセル" : isBulk ? "一括" : res.payment_status ? "都度" : "予定",
-          paymentMethod: res.payment_method || "",
+          paymentType: isCancelled
+            ? "キャンセル"
+            : !isActual
+            ? "予定"
+            : isBulk
+            ? "一括"
+            : "都度",
+          paymentMethod: isActual ? (res.payment_method || "") : "",
           visitCount: res.visit_count || "",
           totalAmount,
           perVisitAmount,
           rowPayroll,
-          installments: isBulk && installments > 1 ? installments : "",
+          installments: (isBulk || (activeContract?.total_amount > 0 && installments > 1)) && installments > 1 ? installments : "",
           isCancelled,
           isDone,
         };
