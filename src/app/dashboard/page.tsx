@@ -249,7 +249,7 @@ export default async function DashboardPage({
   let displayTotalTransport = 0;
 
   const displayStaffDetails = Object.keys(displayStaffSales)
-    .filter(name => name !== '担当不明' && displayStaffSales[name] !== undefined)
+    .filter(name => name !== '担当不明' && !name.includes('守屋') && displayStaffSales[name] !== undefined)
     .map(staffName => {
       const sales = displayStaffSales[staffName];
       const days = displayStaffWorkDays[staffName]?.size || 0;
