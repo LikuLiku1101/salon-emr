@@ -153,10 +153,10 @@ export function StaffReportCard({
     return { totalSales, totalRowPayroll, days, transport, adjNum, grandTotal };
   }, [rows, staff.commissionRate, staff.transportFeePerDay, adjustment]);
 
-  // スタッフへ送る給与明細テキストを生成（コピー用）
+  // スタッフへ送る施術明細テキストを生成（コピー用）
   const buildPayrollText = () => {
     const lines: string[] = [];
-    lines.push(`【${year}年${month}月 給与明細】`);
+    lines.push(`【${year}年${month}月 施術明細】`);
     lines.push(`${staff.name}様、今月もお疲れ様でした！✨`);
     lines.push("");
 
@@ -177,7 +177,7 @@ export function StaffReportCard({
       const sign = summary.adjNum > 0 ? "+" : "";
       lines.push(`調整・手当${adjustmentMemo ? `(${adjustmentMemo})` : ""}：${sign}¥${summary.adjNum.toLocaleString()}`);
     }
-    lines.push(`▶ 総支給額：¥${summary.grandTotal.toLocaleString()}`);
+    lines.push(`▶ 総支払額：¥${summary.grandTotal.toLocaleString()}`);
     lines.push("━━━━━━━━━━━━━━");
     lines.push("ご確認のほどよろしくお願いいたします！😊");
     return lines.join("\n");
@@ -186,9 +186,9 @@ export function StaffReportCard({
   // 画像送信時の短い添え文
   const buildImageCaption = () => {
     return [
-      `【${year}年${month}月 給与明細】`,
+      `【${year}年${month}月 施術明細】`,
       `${staff.name}様、今月もお疲れ様でした！✨`,
-      `今月分の明細画像をお送りいたします（総支給：¥${summary.grandTotal.toLocaleString()}）。`,
+      `今月分の明細画像をお送りいたします（総支払額：¥${summary.grandTotal.toLocaleString()}）。`,
       `ご確認のほどよろしくお願いいたします！😊`,
     ].join("\n");
   };
@@ -226,7 +226,7 @@ export function StaffReportCard({
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `給与明細_${year}年${month}月_${staff.name}.png`;
+      a.download = `施術明細_${year}年${month}月_${staff.name}.png`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -258,7 +258,7 @@ export function StaffReportCard({
     }
     if (
       !window.confirm(
-        `${staff.name}さんのLINE宛に ${year}年${month}月分の給与明細画像（総支給 ¥${summary.grandTotal.toLocaleString()}）を送信してよろしいですか？`
+        `${staff.name}さんのLINE宛に ${year}年${month}月分の施術明細画像（総支払額 ¥${summary.grandTotal.toLocaleString()}）を送信してよろしいですか？`
       )
     ) {
       return;
@@ -305,7 +305,7 @@ export function StaffReportCard({
         buildImageCaption()
       );
       if (res.success) {
-        toast.success(`${staff.name}さんへ給与明細を画像でLINE送信しました！✨`);
+        toast.success(`${staff.name}さんへ施術明細を画像でLINE送信しました！✨`);
       } else {
         toast.error(res.error || "LINE送信に失敗しました");
       }
@@ -328,7 +328,7 @@ export function StaffReportCard({
             <span className="font-bold text-gray-800 text-lg">{staff.name}</span>
             <span className="text-[10px] font-bold text-[var(--salon-purple)] bg-[var(--salon-purple)]/10 px-2 py-0.5 rounded-full flex items-center gap-1 group-hover:bg-[var(--salon-purple)] group-hover:text-white transition-colors">
               <FileText className="w-3 h-3" />
-              給与明細を開く
+              施術明細を開く
             </span>
           </div>
           <span className="text-xs font-bold text-gray-400 text-right">
@@ -349,7 +349,7 @@ export function StaffReportCard({
         </div>
       </div>
 
-      {/* 給与明細モーダル（スプレッドシート互換テーブル ＋ LINE送信） */}
+      {/* 施術明細モーダル（スプレッドシート互換テーブル ＋ LINE送信） */}
       <Dialog open={isOpen} onOpenChange={setIsOpen}>
         <DialogContent className="sm:max-w-[920px] w-[96vw] p-0 overflow-hidden bg-white max-h-[92vh] flex flex-col">
           <DialogHeader className="bg-slate-50 px-4 py-3 border-b border-gray-200 shrink-0">
@@ -357,7 +357,7 @@ export function StaffReportCard({
               <DialogTitle className="flex items-center gap-2 text-base sm:text-lg font-black text-gray-900">
                 <FileText className="w-5 h-5 text-[var(--salon-purple)]" />
                 <span>
-                  {year}年{month}月 給与明細 ― {staff.name}
+                  {year}年{month}月 施術明細 ― {staff.name}
                 </span>
                 <Badge variant="secondary" className="font-bold text-xs">
                   {rows.length}件 / {summary.days}日
@@ -449,7 +449,7 @@ export function StaffReportCard({
                     )}
                   </tbody>
 
-                  {/* 合計・交通費・調整・総支給（スプレッドシート下部と同構成） */}
+                  {/* 合計・交通費・調整・総支払額（スプレッドシート下部と同構成） */}
                   <tfoot className="border-t-2 border-gray-800 bg-white">
                     <tr className="border-b border-gray-300">
                       <td colSpan={5} className="bg-gray-50/40 border-r border-gray-300" />
@@ -486,7 +486,7 @@ export function StaffReportCard({
                     <tr>
                       <td colSpan={5} className="bg-gray-50/40 border-r border-gray-300" />
                       <td colSpan={2} className="py-2.5 px-2.5 border-r border-slate-700 font-black text-sm bg-slate-900 text-white">
-                        総支給
+                        総支払額
                       </td>
                       <td className="py-2.5 px-2.5 text-right font-black text-base tabular-nums bg-slate-900 text-white">
                         ¥{summary.grandTotal.toLocaleString()}

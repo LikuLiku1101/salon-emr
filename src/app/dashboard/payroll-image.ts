@@ -127,7 +127,7 @@ export async function renderPayrollTableImage(params: PayrollImageParams): Promi
   ctx.fillRect(0, 0, totalWidth, totalHeight);
 
   // タイトルバー
-  const titleText = `${year}年${month}月 給与明細 ― ${staffName}`;
+  const titleText = `${year}年${month}月 施術明細 ― ${staffName}`;
   ctx.font = `800 20px ${FONT_FAMILY}`;
   ctx.fillStyle = "#111827";
   ctx.textAlign = "left";
@@ -340,7 +340,7 @@ export async function renderPayrollTableImage(params: PayrollImageParams): Promi
     );
   }
 
-  // 総支給行
+  // 総支払額行
   // 左5列は薄グレー、列5〜7を濃紺（#0f172a）
   ctx.fillStyle = "#fafafa";
   ctx.fillRect(tableX, currentY, leftBlankWidth, grandTotalHeight);
@@ -362,7 +362,7 @@ export async function renderPayrollTableImage(params: PayrollImageParams): Promi
 
   ctx.font = `800 15px ${FONT_FAMILY}`;
   ctx.textAlign = "left";
-  ctx.fillText("総支給", colX[5] + 12, gcy);
+  ctx.fillText("総支払額", colX[5] + 12, gcy);
 
   ctx.font = `900 18px ${FONT_FAMILY}`;
   ctx.textAlign = "right";
