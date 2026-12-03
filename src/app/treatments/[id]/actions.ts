@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
-import { sendLineMessage } from "@/lib/line";
+import { sendLineMessage, sendReceiptToCustomerLine } from "@/lib/line";
 
 export async function saveTreatmentDetails(
   treatmentId: string, 
@@ -294,5 +294,67 @@ export async function sendTreatmentLineMessage(treatmentId: string) {
   } catch (err: any) {
     console.error(err);
     return { success: false, error: "LINE送信に失敗しました" };
+  }
+}
+
+export async function sendTreatmentReceiptLine(input: {
+  treatmentId: string;
+  recipientName: string;
+  receiptNumber: string;
+  issueDateLabel: string;
+  amount: number;
+  proviso: string;
+  pdfUrl: string;
+  imageUrl?: string | null;
+}) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return { success: false, error: "ログインが必要です" };
+  }
+
+  const { data: treatment, error } = await supabase
+    .from("treatments")
+    .select(`id, customers ( name, line_user_id )`)
+    .eq("id", input.treatmentId)
+    .single();
+
+  if (error || !treatment) {
+    return { success: false, error: "カルテが見つかりませんでした" };
+  }
+
+  const customer: any = Array.isArray(treatment.customers)
+    ? treatment.customers[0]
+    : treatment.customers;
+
+  if (!customer?.line_user_id) {
+    return { success: false, error: "お客様のLINE IDが連携されていません" };
+  }
+
+  if (!input.pdfUrl || !input.pdfUrl.startsWith("https://")) {
+    return { success: false, error: "領収証PDFのURLが不正です" };
+  }
+
+  try {
+    await sendReceiptToCustomerLine({
+      to: customer.line_user_id,
+      recipientName: input.recipientName || customer.name || "お客様",
+      receiptNumber: input.receiptNumber,
+      issueDateLabel: input.issueDateLabel,
+      amount: input.amount,
+      proviso: input.proviso || "施術代として",
+      pdfUrl: input.pdfUrl,
+      imageUrl: input.imageUrl,
+    });
+    return { success: true };
+  } catch (err: any) {
+    console.error("sendTreatmentReceiptLine error:", err);
+    return {
+      success: false,
+      error: err?.message || "領収証のLINE送信に失敗しました",
+    };
   }
 }

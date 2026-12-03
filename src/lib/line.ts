@@ -418,3 +418,135 @@ export async function sendInvoiceApprovedToOwnerLine(params: {
 
   await pushLineMessages(adminId, messages);
 }
+
+/**
+ * お客様へ「領収証（PDF）」を Flex カード＋プレビュー画像で送信（オーナーへ控えも送信）
+ */
+export async function sendReceiptToCustomerLine(params: {
+  to: string;
+  recipientName: string;
+  receiptNumber: string;
+  issueDateLabel: string;
+  amount: number;
+  proviso: string;
+  pdfUrl: string;
+  imageUrl?: string | null;
+}) {
+  const {
+    to,
+    recipientName,
+    receiptNumber,
+    issueDateLabel,
+    amount,
+    proviso,
+    pdfUrl,
+    imageUrl,
+  } = params;
+  const adminId = process.env.OWNER_LINE_USER_ID || process.env.ADMIN_LINE_USER_ID;
+
+  const flexBubble = {
+    type: 'bubble',
+    header: {
+      type: 'box',
+      layout: 'vertical',
+      backgroundColor: '#144257',
+      paddingAll: '14px',
+      contents: [
+        {
+          type: 'text',
+          text: 'SHINE 領収証のご案内',
+          color: '#FFFFFF',
+          weight: 'bold',
+          size: 'md',
+        },
+      ],
+    },
+    body: {
+      type: 'box',
+      layout: 'vertical',
+      spacing: 'sm',
+      contents: [
+        {
+          type: 'text',
+          text: `${recipientName}様、本日はご来店ありがとうございました。領収証（PDF）を発行いたしました。`,
+          size: 'xs',
+          color: '#334155',
+          wrap: true,
+        },
+        { type: 'separator', margin: 'sm' },
+        {
+          type: 'box',
+          layout: 'horizontal',
+          contents: [
+            { type: 'text', text: '発行日', size: 'xs', color: '#64748B', flex: 2 },
+            { type: 'text', text: issueDateLabel, size: 'xs', color: '#0F172A', weight: 'bold', align: 'end', flex: 3 },
+          ],
+        },
+        {
+          type: 'box',
+          layout: 'horizontal',
+          contents: [
+            { type: 'text', text: '但し書き', size: 'xs', color: '#64748B', flex: 2 },
+            { type: 'text', text: proviso, size: 'xs', color: '#0F172A', weight: 'bold', align: 'end', flex: 3, wrap: true },
+          ],
+        },
+        {
+          type: 'box',
+          layout: 'horizontal',
+          contents: [
+            { type: 'text', text: '領収金額', size: 'sm', color: '#0F172A', weight: 'bold', flex: 2 },
+            { type: 'text', text: `¥${amount.toLocaleString()} (税込)`, size: 'md', color: '#144257', weight: 'bold', align: 'end', flex: 3 },
+          ],
+        },
+      ],
+    },
+    footer: {
+      type: 'box',
+      layout: 'vertical',
+      spacing: 'sm',
+      contents: [
+        {
+          type: 'button',
+          style: 'primary',
+          color: '#144257',
+          action: {
+            type: 'uri',
+            label: '領収証PDFを開く・保存',
+            uri: pdfUrl,
+          },
+        },
+      ],
+    },
+  };
+
+  const messages: Array<Record<string, any>> = [
+    {
+      type: 'flex',
+      altText: `【脱毛サロンSHINE 領収証】¥${amount.toLocaleString()}（${proviso}）PDF: ${pdfUrl}`,
+      contents: flexBubble,
+    },
+  ];
+
+  if (imageUrl && imageUrl.startsWith('https://')) {
+    messages.push({
+      type: 'image',
+      originalContentUrl: imageUrl,
+      previewImageUrl: imageUrl,
+    });
+  }
+
+  await pushLineMessages(to, messages);
+
+  // オーナーへ送信控えを通知
+  if (adminId && to !== adminId) {
+    try {
+      await sendLineMessage(
+        adminId,
+        `【領収証PDF 送信控え】\n宛名：${recipientName}様\n番号：${receiptNumber}\n金額：¥${amount.toLocaleString()}（税込）\n但し書き：${proviso}\nPDF：${pdfUrl}`,
+        true
+      );
+    } catch (err) {
+      console.error('Failed to send receipt BCC to admin:', err);
+    }
+  }
+}

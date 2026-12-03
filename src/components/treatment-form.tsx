@@ -2,6 +2,7 @@
 
 import { LoadingSpinner } from "@/components/loading-spinner";
 import { CustomerLineAlert } from "@/components/customer-line-alert";
+import { ReceiptIssueDialog } from "@/components/receipt-issue-dialog";
 import { useState, useEffect } from "react";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
@@ -932,6 +933,29 @@ export default function TreatmentForm({
                 {visitInfo.contractName} ({visitInfo.contractVisitCount}/{visitInfo.contractInstallments ?? "-"})
               </span>
             )}
+            <div className="ml-auto">
+              <ReceiptIssueDialog
+                treatmentId={treatment.id}
+                customerName={treatment.customers?.name || "お客様"}
+                hasLineLinked={Boolean(treatment.customers?.line_user_id)}
+                defaultVisitDate={currentVisitDate || treatment.visit_date || ""}
+                defaultAmount={
+                  parseInt(paymentAmount, 10) ||
+                  treatment.payment_amount ||
+                  0
+                }
+                defaultMenuContent={
+                  bookedCourse ||
+                  visitInfo.contractName ||
+                  (bookedPoints.length > 0 ? bookedPoints.join("、") : "") ||
+                  treatment.reserved_content ||
+                  (treatmentDetails.length > 0
+                    ? treatmentDetails.map((d: any) => d.body_part).join("、")
+                    : "脱毛施術")
+                }
+                defaultPaymentMethod={paymentMethod || treatment.payment_method || "現金"}
+              />
+            </div>
           </div>
 
           {/* 3段目：担当スタッフ・日時変更・キャンセル（コンパクトに集約） */}
