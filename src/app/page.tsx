@@ -21,7 +21,7 @@ export default async function Dashboard() {
     .select(
       `
       id, visit_time, visit_count, next_reservation_date, line_notified, notes, reserved_content,
-      customers ( name ),
+      customers ( name, line_user_id ),
       staff ( name ),
       treatment_details ( body_part )
     `
@@ -93,13 +93,18 @@ export default async function Dashboard() {
                   <div className="flex-1 px-4 py-3 flex items-center justify-between min-w-0">
                     <div className="flex flex-col gap-1.5 min-w-0">
                       {/* 上段: 名前と来店回数 */}
-                      <div className="flex items-center gap-2 overflow-hidden">
+                      <div className="flex items-center flex-wrap gap-1.5 overflow-hidden">
                         <h3 className="text-base sm:text-lg font-black text-gray-900 truncate">
                           {t.customers?.name || "登録なし"} 様
                         </h3>
                         <span className="shrink-0 bg-[var(--salon-teal)]/10 text-[var(--salon-teal-dark)] text-[10px] font-bold px-1.5 py-0.5 rounded-sm">
                           {t.visit_count}回目
                         </span>
+                        {!t.customers?.line_user_id && (
+                          <span className="shrink-0 bg-red-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full shadow-xs">
+                            LINE未連携
+                          </span>
+                        )}
                       </div>
                       
                       {/* 下段: 担当とメニュー */}

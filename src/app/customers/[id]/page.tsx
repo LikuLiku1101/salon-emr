@@ -36,6 +36,7 @@ import DeleteTreatmentButton from "./delete-button";
 import LineUserIdForm from "./line-user-id-form";
 import ManualMessageForm from "./manual-message-form";
 import EditCustomerDialog from "./edit-customer-dialog";
+import { CustomerLineAlert } from "@/components/customer-line-alert";
 
 export default async function CustomerDetailPage({
   params,
@@ -178,6 +179,13 @@ export default async function CustomerDetailPage({
             <AddTreatmentSheetButton customerId={id} className="w-full sm:w-auto col-span-2 sm:col-span-1 order-1 sm:order-3" />
         </div>
       </header>
+
+      {/* LINE未連携の大きなアナウンスバナー＋専用QRモーダル */}
+      <CustomerLineAlert
+        customerId={id}
+        customerName={customer.name}
+        lineUserId={customer.line_user_id}
+      />
 
       {/* 今後の予約一覧 */}
       {futureReservations.length > 0 && (

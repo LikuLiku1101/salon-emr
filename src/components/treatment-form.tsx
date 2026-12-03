@@ -1,6 +1,7 @@
 "use client";
 
 import { LoadingSpinner } from "@/components/loading-spinner";
+import { CustomerLineAlert } from "@/components/customer-line-alert";
 import { useState, useEffect } from "react";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
@@ -869,6 +870,15 @@ export default function TreatmentForm({
 
       <div className="px-3 sm:px-4 py-3 sm:py-5 space-y-4 sm:space-y-6">
         
+        {/* LINE未連携の大きなアナウンスバナー＋専用QRモーダル */}
+        {treatment.customer_id && (
+          <CustomerLineAlert
+            customerId={treatment.customer_id}
+            customerName={treatment.customers?.name || "お客様"}
+            lineUserId={treatment.customers?.line_user_id}
+          />
+        )}
+
         {/* 顧客・来店概要カード（コンパクト凝縮版） */}
         <div className="bg-[var(--salon-purple)]/[0.03] border border-[var(--salon-purple)]/10 rounded-xl p-3 sm:p-4 space-y-2.5 shadow-sm">
           {/* 1段目：お客様名（左）＋ 施術日・開始時間（右） */}
@@ -881,6 +891,11 @@ export default function TreatmentForm({
                   <ChevronRight className="w-3.5 h-3.5 text-gray-300 opacity-0 group-hover:opacity-100 transition-opacity" />
                 </Link>
               </h1>
+              {treatment.customers?.line_user_id && (
+                <span className="bg-emerald-50 border border-emerald-200 text-[#06C755] text-[10px] font-black px-2 py-0.5 rounded-full">
+                  LINE連携済
+                </span>
+              )}
               <span className="bg-white border text-[9px] font-bold text-gray-400 px-1.5 py-0.5 rounded-full">
                 #{treatment.id.substring(0, 6)}
               </span>
