@@ -427,13 +427,13 @@ export async function generateReceiptPdfAndPreview(
   ctx.fillText(SALON_INFO.address, W - padX, iy);
   iy += 36;
 
-  ctx.fillStyle = "#0F172A";
-  ctx.font = `700 22px ${FONT_FAMILY}`;
+  ctx.fillStyle = "#475569";
+  ctx.font = `500 21px ${FONT_FAMILY}`;
   ctx.fillText(`TEL：${SALON_INFO.tel}`, W - padX, iy);
   iy += 36;
 
   ctx.fillStyle = "#64748B";
-  ctx.font = `600 20px ${FONT_FAMILY}`;
+  ctx.font = `500 20px ${FONT_FAMILY}`;
   ctx.fillText(`登録番号：${SALON_INFO.regNo}`, W - padX, iy);
 
   // JPEG 化 & PDF 化
