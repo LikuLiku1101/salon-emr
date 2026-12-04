@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { login } from './actions';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -12,6 +12,16 @@ import { SubmitButton } from '@/components/submit-button';
 export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [nextPath, setNextPath] = useState<string>('/');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const nextParam = new URLSearchParams(window.location.search).get('next');
+      if (nextParam && nextParam.startsWith('/') && !nextParam.startsWith('//')) {
+        setNextPath(nextParam);
+      }
+    }
+  }, []);
 
   async function handleSubmit(formData: FormData) {
     setIsSubmitting(true);
@@ -40,6 +50,7 @@ export default function LoginPage() {
           </div>
 
           <form action={handleSubmit} className="space-y-6">
+            <input type="hidden" name="next" value={nextPath} />
             <div className="space-y-4">
               <div className="space-y-1.5">
                 <Label htmlFor="email" className="text-[10px] font-black text-gray-400 uppercase tracking-widest ml-1 flex items-center gap-2">
@@ -50,6 +61,7 @@ export default function LoginPage() {
                   id="email" 
                   name="email" 
                   type="email" 
+                  autoComplete="username"
                   placeholder="name@example.com" 
                   required 
                   className="h-11 bg-zinc-50 border-zinc-100 rounded-none px-4 focus:ring-0 focus:border-[var(--salon-purple)] transition-all font-medium"
@@ -65,6 +77,7 @@ export default function LoginPage() {
                   id="password" 
                   name="password" 
                   type="password" 
+                  autoComplete="current-password"
                   placeholder="••••••••" 
                   required 
                   className="h-11 bg-zinc-50 border-zinc-100 rounded-none px-4 focus:ring-0 focus:border-[var(--salon-purple)] transition-all font-medium"

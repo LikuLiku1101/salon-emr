@@ -12,6 +12,8 @@ export async function login(formData: FormData) {
     email: formData.get('email') as string,
     password: formData.get('password') as string,
   }
+  const nextRaw = (formData.get('next') as string) || '/'
+  const safeNext = nextRaw.startsWith('/') && !nextRaw.startsWith('//') ? nextRaw : '/'
 
   const { error } = await supabase.auth.signInWithPassword(data)
 
@@ -20,7 +22,7 @@ export async function login(formData: FormData) {
   }
 
   revalidatePath('/', 'layout')
-  redirect('/')
+  redirect(safeNext)
 }
 
 export async function logout() {

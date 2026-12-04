@@ -1,7 +1,32 @@
-import { createServerClient, type CookieOptions } from '@supabase/ssr'
+import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 
+const ONE_YEAR_SECONDS = 60 * 60 * 24 * 365
+
 export async function updateSession(request: NextRequest) {
+  const pathname = request.nextUrl.pathname
+
+  // 認証不要の公開パス・APIはそのまま通す
+  if (
+    pathname.startsWith('/login') ||
+    pathname.startsWith('/auth') ||
+    pathname.startsWith('/join') ||
+    pathname.startsWith('/api')
+  ) {
+    return NextResponse.next({ request })
+  }
+
+  // Next.js の <Link> 裏プリフェッチで並列にトークンリフレッシュが走り、
+  // Supabase の Refresh Token Reuse Detection で強制ログアウトされるのを防ぐ
+  const isPrefetch =
+    request.headers.get('next-router-prefetch') === '1' ||
+    request.headers.get('purpose') === 'prefetch' ||
+    request.headers.get('sec-purpose') === 'prefetch'
+
+  if (isPrefetch) {
+    return NextResponse.next({ request })
+  }
+
   let supabaseResponse = NextResponse.next({
     request,
   })
@@ -15,7 +40,6 @@ export async function updateSession(request: NextRequest) {
           return request.cookies.getAll()
         },
         setAll(cookiesToSet) {
-          const THIRTY_DAYS = 60 * 60 * 24 * 30
           cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
           supabaseResponse = NextResponse.next({
             request,
@@ -28,8 +52,8 @@ export async function updateSession(request: NextRequest) {
               secure: process.env.NODE_ENV === 'production',
               ...(value
                 ? {
-                    maxAge: THIRTY_DAYS,
-                    expires: new Date(Date.now() + THIRTY_DAYS * 1000),
+                    maxAge: ONE_YEAR_SECONDS,
+                    expires: new Date(Date.now() + ONE_YEAR_SECONDS * 1000),
                   }
                 : {}),
             })
@@ -39,35 +63,17 @@ export async function updateSession(request: NextRequest) {
     }
   )
 
-  // IMPORTANT: Avoid writing any logic between createServerClient and
-  // supabase.auth.getUser(). A simple mistake can make it very hard to debug
-  // issues with sessions being lost.
-
   const {
     data: { user },
   } = await supabase.auth.getUser()
 
-  if (
-    !user &&
-    !request.nextUrl.pathname.startsWith('/login') &&
-    !request.nextUrl.pathname.startsWith('/auth') &&
-    !request.nextUrl.pathname.startsWith('/join') &&
-    !request.nextUrl.pathname.startsWith('/api')
-  ) {
-    // no user, potentially respond by redirecting the user to the login page
+  if (!user) {
     const url = request.nextUrl.clone()
+    const originalPath = `${pathname}${request.nextUrl.search}`
     url.pathname = '/login'
+    url.search = originalPath && originalPath !== '/' ? `?next=${encodeURIComponent(originalPath)}` : ''
     return NextResponse.redirect(url)
   }
-
-  // IMPORTANT: You *must* return the supabaseResponse object as it is. If you're
-  // creating a new response object with NextResponse.next() make sure to:
-  // 1. Pass the request in it, like so:
-  //    const myNewResponse = NextResponse.next({ request })
-  // 2. Copy over the cookies, like so:
-  //    myNewResponse.cookies.setAll(supabaseResponse.cookies.getAll())
-  // 3. Change the myNewResponse object to fit your needs, but stop short of replacing it with a fresh NextResponse.next()
-  // 4. Return it!
 
   return supabaseResponse
 }
