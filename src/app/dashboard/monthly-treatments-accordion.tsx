@@ -28,6 +28,7 @@ export function MonthlyTreatmentsAccordion({
   totalSales,
   averageSpend,
   activeTab,
+  isCashBasis = false,
 }: {
   year: number;
   month: number;
@@ -35,6 +36,7 @@ export function MonthlyTreatmentsAccordion({
   totalSales: number;
   averageSpend: number;
   activeTab: "actual" | "projected";
+  isCashBasis?: boolean;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [staffFilter, setStaffFilter] = useState<string>("ALL");
@@ -158,8 +160,10 @@ export function MonthlyTreatmentsAccordion({
                   <th className="py-2 px-2 text-center border-r border-gray-200/70">支払形式</th>
                   <th className="py-2 px-2 text-center border-r border-gray-200/70">支払方法</th>
                   <th className="py-2 px-2 text-center border-r border-gray-200/70">回数</th>
-                  <th className="py-2 px-2.5 text-right border-r border-gray-200/70">売上/回</th>
-                  <th className="py-2 px-2.5 text-right border-r border-gray-200/70">支払い額</th>
+                  <th className="py-2 px-2.5 text-right border-r border-gray-200/70">
+                    {isCashBasis ? "実入金額" : "売上/回"}
+                  </th>
+                  <th className="py-2 px-2.5 text-right border-r border-gray-200/70">契約/支払額</th>
                   <th className="py-2 px-2.5 text-center">担当</th>
                 </tr>
               </thead>
@@ -194,7 +198,9 @@ export function MonthlyTreatmentsAccordion({
                           "inline-block px-1.5 py-0.5 rounded text-[10px] font-bold",
                           r.paymentType === "予定"
                             ? "bg-amber-50 text-amber-700"
-                            : r.paymentType === "一括"
+                            : r.paymentType === "本日一括"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : r.paymentType === "一括済" || r.paymentType === "一括"
                             ? "bg-indigo-50 text-indigo-700"
                             : r.paymentType === "キャンセル"
                             ? "bg-red-50 text-red-700"

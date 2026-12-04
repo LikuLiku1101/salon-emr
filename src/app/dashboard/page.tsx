@@ -1,5 +1,5 @@
 import { createClient } from "@/utils/supabase/server";
-import { ArrowLeft, TrendingUp, CalendarCheck, DollarSign } from "lucide-react";
+import { ArrowLeft, TrendingUp, CalendarCheck, DollarSign, Wallet } from "lucide-react";
 import Link from "next/link";
 import { SyncButton } from "./sync-button";
 import { MonthSelector } from "./month-selector";
@@ -139,6 +139,7 @@ export default async function DashboardPage({
   const staffSales: Record<string, number> = {};
   const staffWorkDays: Record<string, Set<string>> = {};
   let totalSales = 0;
+  let cashTotalSales = 0;
 
   allTreatments?.forEach(t => {
     // 紐付いている契約、またはその顧客の契約を取得
@@ -163,15 +164,29 @@ export default async function DashboardPage({
       ? ((t as any).cancellation_fee || 0) > 0
       : isPastOrToday && (hasPaymentInput || hasTreatmentRecord);
 
+    // 1. 通常（消化ベース）：一括コースは1回あたり単価（契約総額÷回数）で計上
     let amount = 0;
+    // 2. 実入金（キャッシュベース）：本日一括は総額を計上、一括支払い済み(2回目以降)は0円
+    let cashAmount = 0;
+
     if (isActual) {
       if (isCancelled) {
         amount = (t as any).cancellation_fee || 0;
-      } else if (contractTotal > 0 && contractInstallments > 1 && (t.payment_status || '').includes('一括')) {
-        // 一括支払い（本日一括・一括支払い済み）の場合、コース単価（契約金額÷回数）を歩合・売上計算に適用
-        amount = Math.floor(contractTotal / contractInstallments);
+        cashAmount = amount;
       } else {
-        amount = t.payment_amount || 0;
+        if (contractTotal > 0 && contractInstallments > 1 && (t.payment_status || '').includes('一括')) {
+          amount = Math.floor(contractTotal / contractInstallments);
+        } else {
+          amount = t.payment_amount || 0;
+        }
+
+        if (t.payment_status === '本日一括支払い') {
+          cashAmount = t.payment_amount || contractTotal || 0;
+        } else if (t.payment_status === '一括支払い済み') {
+          cashAmount = 0;
+        } else {
+          cashAmount = t.payment_amount || 0;
+        }
       }
     }
 
@@ -188,6 +203,9 @@ export default async function DashboardPage({
       totalSales += amount;
       staffSales[staffName] += amount;
     }
+    if (cashAmount > 0) {
+      cashTotalSales += cashAmount;
+    }
     
     // 出勤日数は「キャンセル以外」かつ「今日以前の実績あり」のみカウントする
     if (isActual && !isCancelled && t.visit_date) {
@@ -196,6 +214,7 @@ export default async function DashboardPage({
 
     (t as any).isActual = isActual;
     (t as any).actualAmount = amount;
+    (t as any).cashActualAmount = cashAmount;
   });
 
   // 経費定数
@@ -209,8 +228,10 @@ export default async function DashboardPage({
 
   // 2. 今月の見込み売上・データ計算
   let estimatedSales = 0;
+  let cashEstimatedSales = 0;
   let reservationCount = 0;
   let projectedTotalSales = totalSales;
+  let cashProjectedTotalSales = cashTotalSales;
   const projectedStaffSales = { ...staffSales };
   const projectedStaffWorkDays: Record<string, Set<string>> = {};
   
@@ -219,13 +240,15 @@ export default async function DashboardPage({
     projectedStaffWorkDays[staff] = new Set(days);
   }
 
-  // 全ての予約に projectedAmount を計算して付与し、未確定の今日以降の予約を見込み売上として集計
+  // 全ての予約に projectedAmount / projectedCashAmount を計算して付与し、未確定の今日以降の予約を見込み売上として集計
   if (allTreatments) {
     for (const res of (allTreatments as any[])) {
       const isCancelled = res.status === 'キャンセル';
       const gender = Array.isArray(res.customers) ? res.customers[0]?.gender : (res.customers as any)?.gender;
       const activeContract = Array.isArray(res.contracts) ? res.contracts[0] : res.contracts;
-      if (activeContract?.total_amount > 0 && activeContract?.installments > 1) {
+      const hasMultiInstallmentContract = activeContract?.total_amount > 0 && activeContract?.installments > 1;
+
+      if (hasMultiInstallmentContract) {
         res.projectedAmount = Math.floor(activeContract.total_amount / activeContract.installments);
       } else if (res.payment_amount && res.payment_amount > 0) {
         res.projectedAmount = res.payment_amount;
@@ -233,13 +256,28 @@ export default async function DashboardPage({
         res.projectedAmount = calculateEstimatedPrice(res.reserved_content, gender);
       }
 
+      // 実入金ベースの見込み：既契約の一括コース消化予定は0円、都度予約のみ見込み計上
+      if (
+        res.payment_status === '一括支払い済み' ||
+        (hasMultiInstallmentContract && res.payment_status !== '本日一括支払い')
+      ) {
+        res.projectedCashAmount = 0;
+      } else if (res.payment_amount && res.payment_amount > 0) {
+        res.projectedCashAmount = res.payment_amount;
+      } else {
+        res.projectedCashAmount = calculateEstimatedPrice(res.reserved_content, gender);
+      }
+
       if (!res.isActual && !isCancelled && res.visit_date && res.visit_date >= today) {
         reservationCount += 1;
         const staffName = Array.isArray(res.staff) ? res.staff[0]?.name : (res.staff as any)?.name || "担当不明";
         const price = res.projectedAmount;
+        const cashPrice = res.projectedCashAmount;
         
         estimatedSales += price;
         projectedTotalSales += price;
+        cashEstimatedSales += cashPrice;
+        cashProjectedTotalSales += cashPrice;
         
         if (!projectedStaffSales[staffName]) projectedStaffSales[staffName] = 0;
         projectedStaffSales[staffName] += price;
@@ -250,11 +288,25 @@ export default async function DashboardPage({
     }
   }
 
-  // タブの判定
+  // タブ & 売上計上ベース（通常: accrual / 実入金: cash）の判定
   const activeTab = resolvedParams.tab === 'projected' ? 'projected' : 'actual';
+  const activeBasis = resolvedParams.basis === 'cash' ? 'cash' : 'accrual';
+  const isCashBasis = activeBasis === 'cash';
 
-  // 選択されたタブに応じたデータを決定
-  const displayTotalSales = activeTab === 'projected' ? projectedTotalSales : totalSales;
+  // KPIカード表示用の売上
+  const cardConfirmedSales = isCashBasis ? cashTotalSales : totalSales;
+  const cardEstimatedSales = isCashBasis ? cashEstimatedSales : estimatedSales;
+
+  // 選択されたタブ・計上ベースに応じたデータを決定
+  const displayTotalSales =
+    activeTab === 'projected'
+      ? isCashBasis
+        ? cashProjectedTotalSales
+        : projectedTotalSales
+      : isCashBasis
+      ? cashTotalSales
+      : totalSales;
+  // スタッフへの給与・交通費は実支払額（常に通常＝消化ベース）で計算
   const displayStaffSales = activeTab === 'projected' ? projectedStaffSales : staffSales;
   const displayStaffWorkDays = activeTab === 'projected' ? projectedStaffWorkDays : staffWorkDays;
 
@@ -328,7 +380,7 @@ export default async function DashboardPage({
       let salesAmount = 0;
       let paymentAmount = 0;
       if (isActual) {
-        salesAmount = t.actualAmount ?? 0;
+        salesAmount = isCashBasis ? (t.cashActualAmount ?? 0) : (t.actualAmount ?? 0);
         if (isCancelled) {
           paymentAmount = t.cancellation_fee || 0;
         } else if (isBulk && activeContract?.total_amount > 0 && installments > 1) {
@@ -337,12 +389,24 @@ export default async function DashboardPage({
           paymentAmount = t.payment_amount || salesAmount;
         }
       } else {
-        salesAmount = t.projectedAmount || 0;
+        salesAmount = isCashBasis ? (t.projectedCashAmount ?? 0) : (t.projectedAmount || 0);
         paymentAmount =
           activeContract?.total_amount > 0 && installments > 1
             ? activeContract.total_amount
             : salesAmount;
       }
+
+      const paymentTypeLabel = isCancelled
+        ? "キャンセル"
+        : !isActual
+        ? "予定"
+        : t.payment_status === "本日一括支払い"
+        ? "本日一括"
+        : t.payment_status === "一括支払い済み"
+        ? "一括済"
+        : isBulk
+        ? "一括"
+        : "都度";
 
       return {
         id: t.id,
@@ -350,13 +414,7 @@ export default async function DashboardPage({
         dateLabel: formatDateWithWeekday(t.visit_date || ""),
         customerName,
         content,
-        paymentType: isCancelled
-          ? "キャンセル"
-          : !isActual
-          ? "予定"
-          : isBulk
-          ? "一括"
-          : "都度",
+        paymentType: paymentTypeLabel,
         paymentMethod: isActual ? (t.payment_method || "") : "",
         visitCount: t.visit_count || "",
         paymentAmount,
@@ -372,7 +430,8 @@ export default async function DashboardPage({
   const displayAverageSpend =
     displayVisitCount > 0 ? Math.round(displayTotalSales / displayVisitCount) : 0;
 
-  const urlBase = `?year=${currentYear}&month=${currentMonth}`;
+  const buildUrl = (tab: 'actual' | 'projected', basis: 'accrual' | 'cash') =>
+    `?year=${currentYear}&month=${currentMonth}&tab=${tab}${basis === 'cash' ? '&basis=cash' : ''}`;
 
   return (
     <div className="min-h-screen bg-slate-50 p-4 sm:p-6">
@@ -393,23 +452,63 @@ export default async function DashboardPage({
           <SyncButton />
         </header>
         
+        {/* 売上計上モード切替バー（通常：コース分割 vs 実入金：キャッシュ） */}
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-gray-200 rounded-xl px-3.5 py-2.5 shadow-2xs">
+          <div className="flex items-center gap-2">
+            <Wallet className={`w-4 h-4 shrink-0 ${isCashBasis ? 'text-emerald-600' : 'text-gray-400'}`} />
+            <div className="flex bg-gray-100 p-0.5 rounded-lg">
+              <Link
+                href={buildUrl(activeTab, 'accrual')}
+                className={`px-3 py-1.5 text-xs font-black rounded-md transition-all ${
+                  !isCashBasis
+                    ? 'bg-white text-[var(--salon-purple)] shadow-xs'
+                    : 'text-gray-500 hover:text-gray-700'
+                }`}
+              >
+                通常（コース分割）
+              </Link>
+              <Link
+                href={buildUrl(activeTab, 'cash')}
+                className={`px-3 py-1.5 text-xs font-black rounded-md transition-all ${
+                  isCashBasis
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-gray-500 hover:text-gray-700'
+                }`}
+              >
+                実入金（キャッシュ）
+              </Link>
+            </div>
+          </div>
+          <p className="text-[11px] font-bold text-gray-500">
+            {isCashBasis
+              ? "※本日一括は契約総額を計上・2回目以降のコース消化は¥0（スタッフ給与は実支払額）"
+              : "※一括コースは1回あたり単価（契約総額÷回数）で按分計上しています"}
+          </p>
+        </div>
+
         {/* KPIカード群（コンパクト表示） */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
            {/* 売上カード */}
-           <div className="relative overflow-hidden bg-gradient-to-br from-indigo-900 to-purple-900 rounded-2xl px-5 py-4 text-white shadow-md shadow-purple-900/15 group hover:shadow-lg transition-all">
+           <div className={`relative overflow-hidden rounded-2xl px-5 py-4 text-white shadow-md group hover:shadow-lg transition-all ${
+             isCashBasis
+               ? 'bg-gradient-to-br from-emerald-800 to-teal-900 shadow-emerald-900/15'
+               : 'bg-gradient-to-br from-indigo-900 to-purple-900 shadow-purple-900/15'
+           }`}>
              <div className="absolute -top-4 -right-4 opacity-10 group-hover:scale-110 transition-transform duration-500">
                <DollarSign className="w-24 h-24" />
              </div>
              <div className="relative z-10 space-y-2">
                <div className="flex items-center justify-between gap-2">
-                 <h2 className="text-xs font-bold uppercase tracking-wider text-purple-200">月間確定売上</h2>
+                 <h2 className="text-xs font-bold uppercase tracking-wider text-white/80">
+                   {isCashBasis ? "月間確定実入金（キャッシュ）" : "月間確定売上"}
+                 </h2>
                  <div className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-white/15 rounded-full text-[11px] font-bold backdrop-blur-md">
                    <TrendingUp className="w-3 h-3" />
-                   当月の決済完了分
+                   {isCashBasis ? "実入金ベース" : "当月の決済完了分"}
                  </div>
                </div>
                <div className="flex items-baseline gap-2">
-                 <span className="text-3xl sm:text-4xl font-black tracking-tighter tabular-nums">¥{totalSales.toLocaleString()}</span>
+                 <span className="text-3xl sm:text-4xl font-black tracking-tighter tabular-nums">¥{cardConfirmedSales.toLocaleString()}</span>
                </div>
              </div>
            </div>
@@ -421,15 +520,23 @@ export default async function DashboardPage({
              </div>
              <div className="relative z-10 space-y-2">
                <div className="flex items-center justify-between gap-2">
-                 <h2 className="text-xs font-bold uppercase tracking-wider text-gray-400">見込み売上 (未決済の予約分)</h2>
-                 <div className="inline-flex items-center gap-1 px-2.5 py-0.5 bg-purple-50 text-[var(--salon-purple)] rounded-full text-[11px] font-bold">
+                 <h2 className="text-xs font-bold uppercase tracking-wider text-gray-400">
+                   {isCashBasis ? "見込み実入金（未決済の都度予約分）" : "見込み売上 (未決済の予約分)"}
+                 </h2>
+                 <div className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                   isCashBasis ? 'bg-emerald-50 text-emerald-700' : 'bg-purple-50 text-[var(--salon-purple)]'
+                 }`}>
                    <CalendarCheck className="w-3 h-3" />
                    残りの予約: {reservationCount}件
                  </div>
                </div>
                <div className="flex items-baseline justify-between gap-2 flex-wrap">
-                 <span className="text-3xl sm:text-4xl font-black tracking-tighter tabular-nums text-[var(--salon-purple)]">¥{estimatedSales.toLocaleString()}</span>
-                 <span className="text-[10px] text-gray-400 font-bold">※料金表ベース（女性10%オフ適用）</span>
+                 <span className={`text-3xl sm:text-4xl font-black tracking-tighter tabular-nums ${
+                   isCashBasis ? 'text-emerald-700' : 'text-[var(--salon-purple)]'
+                 }`}>¥{cardEstimatedSales.toLocaleString()}</span>
+                 <span className="text-[10px] text-gray-400 font-bold">
+                   {isCashBasis ? "※既契約のコース消化予約は¥0" : "※料金表ベース（女性10%オフ適用）"}
+                 </span>
                </div>
              </div>
            </div>
@@ -441,18 +548,23 @@ export default async function DashboardPage({
             <h3 className="text-xl font-black text-gray-900 flex items-center gap-2">
               <TrendingUp className="w-6 h-6 text-[var(--salon-purple)]" />
               経営分析・収支レポート
+              {isCashBasis && (
+                <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800">
+                  実入金モード
+                </span>
+              )}
             </h3>
             
             {/* タブ切り替え */}
             <div className="flex bg-gray-100 p-1 rounded-xl">
               <Link 
-                href={`${urlBase}&tab=actual`}
+                href={buildUrl('actual', activeBasis)}
                 className={`px-4 py-2 text-sm font-bold rounded-lg transition-all ${activeTab === 'actual' ? 'bg-white text-[var(--salon-purple)] shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
               >
                 確定分のみ
               </Link>
               <Link 
-                href={`${urlBase}&tab=projected`}
+                href={buildUrl('projected', activeBasis)}
                 className={`px-4 py-2 text-sm font-bold rounded-lg transition-all ${activeTab === 'projected' ? 'bg-white text-[var(--salon-purple)] shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
               >
                 見込み込み (未来の予約含む)
@@ -490,14 +602,16 @@ export default async function DashboardPage({
               <div className="bg-slate-900 text-white rounded-xl p-5 sm:p-6 space-y-4 shadow-lg shadow-slate-900/10">
                 <div className="space-y-1.5">
                   <div className="flex justify-between items-center">
-                    <span className="text-gray-300 font-bold">総売上</span>
+                    <span className="text-gray-300 font-bold">
+                      {isCashBasis ? "総実入金（キャッシュ）" : "総売上"}
+                    </span>
                     <span className="font-bold text-lg tabular-nums">¥{displayTotalSales.toLocaleString()}</span>
                   </div>
                   <div className="flex justify-between items-center text-xs text-slate-300">
                     <span>施術件数 / 客単価</span>
                     <span className="font-bold tabular-nums">
                       {displayVisitCount}件 ／{" "}
-                      <span className="text-purple-300 text-sm font-black">
+                      <span className={isCashBasis ? "text-emerald-300 text-sm font-black" : "text-purple-300 text-sm font-black"}>
                         ¥{displayAverageSpend.toLocaleString()}
                       </span>
                     </span>
@@ -558,6 +672,7 @@ export default async function DashboardPage({
             totalSales={displayTotalSales}
             averageSpend={displayAverageSpend}
             activeTab={activeTab}
+            isCashBasis={isCashBasis}
           />
         </div>
 
