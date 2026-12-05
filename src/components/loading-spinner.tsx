@@ -1,6 +1,6 @@
 import React from 'react';
 
-export function LoadingSpinner() {
+export function LoadingSpinner({ message }: { message?: string } = {}) {
   return (
     <div className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-white/85 backdrop-blur-md animate-in fade-in duration-150">
       {/* 画面上部のプログレスバー */}
@@ -23,10 +23,13 @@ export function LoadingSpinner() {
           </div>
         </div>
 
-        <div className="flex flex-col items-center gap-1">
+        <div className="flex flex-col items-center gap-1.5">
           <span className="text-[11px] font-black tracking-[0.28em] text-gray-700 uppercase">
             SHINE
           </span>
+          {message && (
+            <span className="text-xs font-bold text-gray-600">{message}</span>
+          )}
           <div className="flex items-center gap-1">
             <span className="w-1 h-1 rounded-full bg-[var(--salon-purple)]/60 animate-bounce [animation-delay:-0.3s]" />
             <span className="w-1 h-1 rounded-full bg-[var(--salon-purple)]/60 animate-bounce [animation-delay:-0.15s]" />

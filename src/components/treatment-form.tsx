@@ -784,7 +784,12 @@ export default function TreatmentForm({
     return supabaseBrowser.storage.from('treatment-images').getPublicUrl(path).data.publicUrl;
   };
 
-  const handleSubmit = async (formData: FormData) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (isSubmitting || isDeleting) return;
+
+    const formElement = e.currentTarget;
+
     // === 保存前のチェック ===
     // 予約（コースやポイント）として選択されているが、出力が未入力の部位を探す
     const missingParts = bookedArray.filter(part => {
@@ -799,6 +804,7 @@ export default function TreatmentForm({
       }
     }
 
+    const formData = new FormData(formElement);
     setIsSubmitting(true);
     try {
       const detailsArray = Object.entries(details)
@@ -867,7 +873,11 @@ export default function TreatmentForm({
         </div>
       </div>
 
-      {(isSubmitting || isDeleting) && <LoadingSpinner />}
+      {(isSubmitting || isDeleting) && (
+        <LoadingSpinner
+          message={isDeleting ? "カルテを削除しています..." : "カルテを保存しています..."}
+        />
+      )}
 
       <div className="px-3 sm:px-4 py-3 sm:py-5 space-y-4 sm:space-y-6">
         
@@ -1764,7 +1774,7 @@ export default function TreatmentForm({
         </div>
 
         {/* 次回予約・メモなどのフォーム */}
-        <form action={handleSubmit} className="space-y-5 pt-4 pb-12 border-t border-gray-200">
+        <form onSubmit={handleSubmit} className="space-y-5 pt-4 pb-12 border-t border-gray-200">
           <input type="hidden" name="status" value={status} />
           <input type="hidden" name="cancellation_fee" value={cancellationFee} />
           {/* 画像パスを送信するための隠しフィールド */}
@@ -2090,7 +2100,12 @@ export default function TreatmentForm({
               className="w-full h-14 text-lg font-bold shadow-lg bg-[var(--salon-magenta)] hover:bg-[var(--salon-magenta)]/90 text-white border-0" 
               disabled={isSubmitting || isDeleting}
             >
-              {isSubmitting ? "保存中..." : (
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="mr-2 h-5 w-5 animate-spin" />
+                  保存中...
+                </>
+              ) : (
                 <>
                   <Save className="mr-2 h-5 w-5" />
                   カルテを保存する

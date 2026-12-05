@@ -23,19 +23,30 @@ export default function LoginPage() {
     }
   }, []);
 
-  async function handleSubmit(formData: FormData) {
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (isSubmitting) return;
+    const formData = new FormData(e.currentTarget);
     setIsSubmitting(true);
     setError(null);
-    const result = await login(formData);
-    if (result?.error) {
-      setError(result.error);
+    try {
+      const result = await login(formData);
+      if (result?.error) {
+        setError(result.error);
+        setIsSubmitting(false);
+      }
+    } catch (err: any) {
+      if (err?.digest?.startsWith('NEXT_REDIRECT')) {
+        throw err;
+      }
+      setError('ログイン中にエラーが発生しました');
       setIsSubmitting(false);
     }
   }
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-[#fdfdfd] p-4">
-      {isSubmitting && <LoadingSpinner />}
+      {isSubmitting && <LoadingSpinner message="ログインしています..." />}
       
       <div className="w-full max-w-sm bg-white rounded-none border-t-2 border-[var(--salon-purple)] overflow-hidden relative">
         <div className="p-8 sm:p-10 space-y-8">
@@ -49,7 +60,7 @@ export default function LoginPage() {
             </div>
           </div>
 
-          <form action={handleSubmit} className="space-y-6">
+          <form onSubmit={handleSubmit} className="space-y-6">
             <input type="hidden" name="next" value={nextPath} />
             <div className="space-y-4">
               <div className="space-y-1.5">
