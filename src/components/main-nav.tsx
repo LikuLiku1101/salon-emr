@@ -1,8 +1,9 @@
 "use client";
 
+import { useState, useEffect } from "react";
 import { LoadingLink } from "@/components/loading-link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, Users, CalendarDays, User, LogOut, TrendingUp, FileText } from "lucide-react";
+import { LayoutDashboard, Users, CalendarDays, User, LogOut, TrendingUp, FileText, MessageCircle } from "lucide-react";
 import { logout } from "@/app/login/actions";
 import { PushNotificationButton } from "@/components/push-notification-button";
 
@@ -10,12 +11,45 @@ const navItems = [
   { name: "ダッシュボード", href: "/", icon: LayoutDashboard },
   { name: "顧客・管理", href: "/customers", icon: Users },
   { name: "予約・カルテ", href: "/treatments", icon: CalendarDays },
+  { name: "LINE", href: "/messages", icon: MessageCircle },
   { name: "施術明細", href: "/my-payroll", icon: FileText },
   { name: "経営者用", href: "/dashboard", icon: TrendingUp },
 ];
 
 export function MainNav({ staffName }: { staffName?: string }) {
   const pathname = usePathname();
+  const [lineUnread, setLineUnread] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    const fetchUnread = async () => {
+      try {
+        const res = await fetch("/api/line/messages?mode=unreadCount", {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (active && typeof data?.unreadCount === "number") {
+          setLineUnread(data.unreadCount);
+        }
+      } catch {
+        // サイレント無視
+      }
+    };
+
+    fetchUnread();
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        fetchUnread();
+      }
+    }, 45000);
+    window.addEventListener("focus", fetchUnread);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      window.removeEventListener("focus", fetchUnread);
+    };
+  }, [pathname]);
 
   return (
     <nav className="border-b bg-white dark:bg-zinc-950 px-4 sm:px-6 py-3 sm:py-4 shadow-sm">
@@ -46,7 +80,14 @@ export function MainNav({ staffName }: { staffName?: string }) {
                     isActive ? "text-[var(--salon-purple)]" : "text-zinc-500"
                   }`}
                 >
-                  <Icon className="h-4 w-4" />
+                  <span className="relative flex items-center">
+                    <Icon className="h-4 w-4" />
+                    {item.href === "/messages" && lineUnread > 0 && (
+                      <span className="absolute -top-2 -right-2.5 min-w-4 h-4 px-1 rounded-full bg-[#06C755] text-white text-[9px] font-black flex items-center justify-center shadow-xs">
+                        {lineUnread > 99 ? "99+" : lineUnread}
+                      </span>
+                    )}
+                  </span>
                   <span className="hidden sm:inline">{item.name}</span>
                 </LoadingLink>
               );

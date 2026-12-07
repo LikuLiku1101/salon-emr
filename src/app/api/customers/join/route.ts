@@ -157,6 +157,13 @@ export async function POST(request: Request) {
 
       if (updateErr) throw updateErr;
 
+      // 連携前に届いていたLINEメッセージがあれば顧客IDを紐付け
+      await supabase
+        .from("line_messages")
+        .update({ customer_id: target.id })
+        .eq("line_user_id", line_user_id)
+        .is("customer_id", null);
+
       try {
         const { sendLineMessage, sendAdminNotification } = await import("@/lib/line");
         const welcomeMsg = `${target.name}様\nありがとうございます。LINE連携が完了いたしました😊\n今後は予約の確認やリマインドをこちらからお届けいたします。`;
@@ -247,6 +254,13 @@ export async function POST(request: Request) {
 
       if (updateError) throw updateError;
 
+      // 連携前に届いていたLINEメッセージがあれば顧客IDを紐付け
+      await supabase
+        .from("line_messages")
+        .update({ customer_id: existing.id })
+        .eq("line_user_id", line_user_id)
+        .is("customer_id", null);
+
       const displayName = existing.name || name;
       try {
         const { sendLineMessage, sendAdminNotification } = await import("@/lib/line");
@@ -291,6 +305,13 @@ export async function POST(request: Request) {
         .single();
 
       if (insertError) throw insertError;
+
+      // 連携前に届いていたLINEメッセージがあれば顧客IDを紐付け
+      await supabase
+        .from("line_messages")
+        .update({ customer_id: newData.id })
+        .eq("line_user_id", line_user_id)
+        .is("customer_id", null);
 
       try {
         const { sendLineMessage, sendAdminNotification } = await import("@/lib/line");

@@ -37,6 +37,7 @@ import LineUserIdForm from "./line-user-id-form";
 import ManualMessageForm from "./manual-message-form";
 import EditCustomerDialog from "./edit-customer-dialog";
 import { CustomerLineAlert } from "@/components/customer-line-alert";
+import { LineChatPanel } from "@/components/line-chat-panel";
 
 export default async function CustomerDetailPage({
   params,
@@ -186,6 +187,20 @@ export default async function CustomerDetailPage({
         customerName={customer.name}
         lineUserId={customer.line_user_id}
       />
+
+      {/* LINEトーク履歴＆直接返信パネル */}
+      {customer.line_user_id && (
+        <section>
+          <LineChatPanel
+            customerId={id}
+            lineUserId={customer.line_user_id}
+            customerName={customer.name}
+            collapsible={false}
+            defaultOpen={true}
+            heightClass="h-[420px]"
+          />
+        </section>
+      )}
 
       {/* 今後の予約一覧 */}
       {futureReservations.length > 0 && (

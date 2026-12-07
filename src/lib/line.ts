@@ -1,6 +1,71 @@
 import { sendPushToOwner } from "@/lib/push";
+import { createAdminClient } from "@/utils/supabase/server";
 
-export async function sendLineMessage(to: string, text: string, skipBcc: boolean = false) {
+export interface LineLogMeta {
+  customerId?: string | null;
+  senderName?: string | null;
+  senderStaffId?: string | null;
+  skipLog?: boolean;
+}
+
+/**
+ * 店舗・システムからお客様へ送信したLINEメッセージを line_messages テーブルへ自動記録する
+ */
+export async function logOutgoingLineMessage(params: {
+  lineUserId: string;
+  customerId?: string | null;
+  messageType: "text" | "image" | "flex" | "other";
+  content: string;
+  mediaUrl?: string | null;
+  senderName?: string | null;
+  senderStaffId?: string | null;
+}) {
+  try {
+    const supabase = createAdminClient();
+    let customerId = params.customerId ?? null;
+
+    if (!customerId) {
+      const { data: customer } = await supabase
+        .from("customers")
+        .select("id")
+        .eq("line_user_id", params.lineUserId)
+        .maybeSingle();
+      customerId = customer?.id || null;
+    }
+
+    const { data: inserted, error } = await supabase
+      .from("line_messages")
+      .insert({
+        line_user_id: params.lineUserId,
+        customer_id: customerId,
+        direction: "outgoing",
+        message_type: params.messageType,
+        content: params.content,
+        media_url: params.mediaUrl || null,
+        sender_name: params.senderName || "自動送信",
+        sender_staff_id: params.senderStaffId || null,
+        is_read: true,
+      })
+      .select()
+      .maybeSingle();
+
+    if (error) {
+      console.warn("[line_messages] Failed to log outgoing message:", error.message);
+      return null;
+    }
+    return inserted;
+  } catch (err) {
+    console.warn("[line_messages] logOutgoingLineMessage error:", err);
+    return null;
+  }
+}
+
+export async function sendLineMessage(
+  to: string,
+  text: string,
+  skipBcc: boolean = false,
+  logMeta?: LineLogMeta
+) {
   const channelAccessToken = process.env.LINE_CHANNEL_ACCESS_TOKEN;
   const adminId = process.env.OWNER_LINE_USER_ID || process.env.ADMIN_LINE_USER_ID;
   
@@ -31,14 +96,27 @@ export async function sendLineMessage(to: string, text: string, skipBcc: boolean
     throw new Error(`LINE API error: ${JSON.stringify(error)}`);
   }
 
+  // 1.5. LINEトーク履歴へ自動保存
+  if (!logMeta?.skipLog) {
+    await logOutgoingLineMessage({
+      lineUserId: to,
+      customerId: logMeta?.customerId,
+      messageType: "text",
+      content: text,
+      senderName: logMeta?.senderName,
+      senderStaffId: logMeta?.senderStaffId,
+    });
+  }
+
   // 2. オーナー（守屋様）への送信控えは Web プッシュ通知で送信（LINE通数節約）
   if (!skipBcc && to !== adminId) {
     try {
       const preview = text.replace(/\s+/g, ' ').slice(0, 90);
+      const senderPrefix = logMeta?.senderName ? `（${logMeta.senderName}）` : "";
       await sendPushToOwner({
-        title: "LINE送信控え",
+        title: `LINE送信控え${senderPrefix}`,
         body: preview,
-        url: "/treatments",
+        url: logMeta?.customerId ? `/customers/${logMeta.customerId}#line-chat` : "/messages",
         tag: "shine-line-bcc",
       });
     } catch (err) {
@@ -56,7 +134,8 @@ export async function sendLineImageMessage(
   to: string,
   imageUrl: string,
   captionText?: string,
-  skipBcc: boolean = false
+  skipBcc: boolean = false,
+  logMeta?: LineLogMeta
 ) {
   const channelAccessToken = process.env.LINE_CHANNEL_ACCESS_TOKEN;
   const adminId = process.env.OWNER_LINE_USER_ID || process.env.ADMIN_LINE_USER_ID;
@@ -95,13 +174,37 @@ export async function sendLineImageMessage(
     throw new Error(`LINE API error: ${JSON.stringify(error)}`);
   }
 
+  // LINEトーク履歴へ自動保存
+  if (!logMeta?.skipLog) {
+    if (captionText && captionText.trim()) {
+      await logOutgoingLineMessage({
+        lineUserId: to,
+        customerId: logMeta?.customerId,
+        messageType: "text",
+        content: captionText,
+        senderName: logMeta?.senderName,
+        senderStaffId: logMeta?.senderStaffId,
+      });
+    }
+    await logOutgoingLineMessage({
+      lineUserId: to,
+      customerId: logMeta?.customerId,
+      messageType: "image",
+      content: "[画像]",
+      mediaUrl: imageUrl,
+      senderName: logMeta?.senderName,
+      senderStaffId: logMeta?.senderStaffId,
+    });
+  }
+
   // オーナー（守屋様）への送信控えは Web プッシュ通知で送信
   if (!skipBcc && to !== adminId) {
     try {
+      const senderPrefix = logMeta?.senderName ? `（${logMeta.senderName}）` : "";
       await sendPushToOwner({
-        title: "LINE画像送信控え",
+        title: `LINE画像送信控え${senderPrefix}`,
         body: captionText ? captionText.replace(/\s+/g, ' ').slice(0, 90) : "画像を送信しました",
-        url: "/dashboard",
+        url: logMeta?.customerId ? `/customers/${logMeta.customerId}#line-chat` : "/messages",
         tag: "shine-line-img-bcc",
       });
     } catch (err) {
@@ -548,6 +651,15 @@ export async function sendReceiptToCustomerLine(params: {
   }
 
   await pushLineMessages(to, messages);
+
+  // LINEトーク履歴へ領収証送信を記録
+  await logOutgoingLineMessage({
+    lineUserId: to,
+    messageType: "flex",
+    content: `【領収証PDFを発行しました】\n金額：¥${amount.toLocaleString()}（税込）\n但し書き：${proviso}\nNo.${receiptNumber}`,
+    mediaUrl: pdfUrl,
+    senderName: "領収証発行",
+  });
 
   // オーナーへの領収証送信控えは Web プッシュ通知で送信
   if (to !== adminId) {

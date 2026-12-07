@@ -104,8 +104,27 @@ export async function sendManualLineMessage(customerId: string, text: string) {
   }
 
   try {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    let staffId: string | null = null;
+    let staffName: string | null = null;
+    if (user?.email) {
+      const { data: st } = await supabase
+        .from("staff")
+        .select("id, name")
+        .eq("email", user.email)
+        .maybeSingle();
+      staffId = st?.id || null;
+      staffName = st?.name || null;
+    }
+
     const { sendLineMessage } = await import("@/lib/line");
-    await sendLineMessage(customer.line_user_id, text);
+    await sendLineMessage(customer.line_user_id, text, Boolean(staffName?.includes("守屋")), {
+      customerId,
+      senderName: staffName || "スタッフ",
+      senderStaffId: staffId,
+    });
     
     revalidatePath(`/customers/${customerId}`);
     return { success: true };

@@ -2,6 +2,7 @@
 
 import { LoadingSpinner } from "@/components/loading-spinner";
 import { CustomerLineAlert } from "@/components/customer-line-alert";
+import { LineChatPanel } from "@/components/line-chat-panel";
 import { ReceiptIssueDialog } from "@/components/receipt-issue-dialog";
 import { useState, useEffect } from "react";
 import { format } from "date-fns";
@@ -1124,6 +1125,18 @@ export default function TreatmentForm({
             </div>
           )}
         </div>
+
+        {/* LINEトーク履歴＆直接返信パネル（カルテ画面上） */}
+        {treatment.customers?.line_user_id && (
+          <LineChatPanel
+            customerId={treatment.customer_id}
+            lineUserId={treatment.customers.line_user_id}
+            customerName={treatment.customers?.name || "お客様"}
+            collapsible={true}
+            defaultOpen={!isEditMode}
+            heightClass="h-[360px]"
+          />
+        )}
 
         {!isEditMode ? (
           /* ================== 閲覧モード (View Mode) ================== */
