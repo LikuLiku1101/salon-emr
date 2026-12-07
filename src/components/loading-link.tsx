@@ -37,7 +37,7 @@ export function LoadingLink({ href, children, className }: LoadingLinkProps) {
         href={href} 
         onClick={handleClick} 
         className={className}
-        prefetch={true}
+        prefetch={false}
       >
         {children}
       </Link>

@@ -13,12 +13,18 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [nextPath, setNextPath] = useState<string>('/');
+  const [authReason, setAuthReason] = useState<string | null>(null);
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      const nextParam = new URLSearchParams(window.location.search).get('next');
+      const sp = new URLSearchParams(window.location.search);
+      const nextParam = sp.get('next');
       if (nextParam && nextParam.startsWith('/') && !nextParam.startsWith('//')) {
         setNextPath(nextParam);
+      }
+      const reasonParam = sp.get('reason');
+      if (reasonParam) {
+        setAuthReason(reasonParam);
       }
     }
   }, []);
@@ -111,10 +117,15 @@ export default function LoginPage() {
             </SubmitButton>
           </form>
 
-          <div className="pt-4 text-center">
+          <div className="pt-4 text-center space-y-1">
             <p className="text-[10px] text-gray-300 font-bold tracking-tighter">
               &copy; 2026 SHINE Salon Management
             </p>
+            {authReason && (
+              <p className="text-[9px] text-gray-300 font-mono">
+                code: {authReason}
+              </p>
+            )}
           </div>
         </div>
       </div>

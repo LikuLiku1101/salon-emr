@@ -3,6 +3,15 @@ import { NextResponse, type NextRequest } from 'next/server'
 
 const ONE_YEAR_SECONDS = 60 * 60 * 24 * 365
 
+/**
+ * リクエストの Cookie に Supabase 認証トークンが存在するか判定
+ */
+function hasAuthCookie(request: NextRequest): boolean {
+  return request.cookies
+    .getAll()
+    .some((c) => c.name.startsWith('sb-') && c.name.includes('-auth-token'))
+}
+
 export async function updateSession(request: NextRequest) {
   const pathname = request.nextUrl.pathname
 
@@ -16,16 +25,19 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.next({ request })
   }
 
-  // Next.js の <Link> 裏プリフェッチで並列にトークンリフレッシュが走り、
-  // Supabase の Refresh Token Reuse Detection で強制ログアウトされるのを防ぐ
+  // Next.js の <Link> 裏プリフェッチは絶対に Server Component (layout.tsx 等) へ到達させない。
+  // （Server Component では Cookie を書き換えられないため、トークン期限切れ時に
+  //   リフレッシュトークンだけ消費してブラウザへ保存できず強制ログアウトするのを防ぐ）
   const isPrefetch =
     request.headers.get('next-router-prefetch') === '1' ||
     request.headers.get('purpose') === 'prefetch' ||
     request.headers.get('sec-purpose') === 'prefetch'
 
   if (isPrefetch) {
-    return NextResponse.next({ request })
+    return new NextResponse(null, { status: 204 })
   }
+
+  const hadCookie = hasAuthCookie(request)
 
   let supabaseResponse = NextResponse.next({
     request,
@@ -63,15 +75,38 @@ export async function updateSession(request: NextRequest) {
     }
   )
 
-  const {
+  let {
     data: { user },
+    error,
   } = await supabase.auth.getUser()
 
+  // スマホのスリープ復帰直後などの一時的なネットワークエラー時は1回だけ再試行
+  if (!user && error && (error.status === 0 || error.name === 'AuthRetryableFetchError')) {
+    const retry = await supabase.auth.getUser()
+    user = retry.data.user
+    error = retry.error
+  }
+
   if (!user) {
+    const reason = !hadCookie
+      ? 'no_cookie'
+      : error?.code || error?.name || 'session_invalid'
+    console.warn('[auth-middleware] redirect to /login:', {
+      pathname,
+      hadCookie,
+      reason,
+      message: error?.message,
+    })
+
     const url = request.nextUrl.clone()
     const originalPath = `${pathname}${request.nextUrl.search}`
+    const params = new URLSearchParams()
+    if (originalPath && originalPath !== '/') {
+      params.set('next', originalPath)
+    }
+    params.set('reason', reason)
     url.pathname = '/login'
-    url.search = originalPath && originalPath !== '/' ? `?next=${encodeURIComponent(originalPath)}` : ''
+    url.search = `?${params.toString()}`
     return NextResponse.redirect(url)
   }
 
