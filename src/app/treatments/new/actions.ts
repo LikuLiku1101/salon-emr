@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
 import { sendLineMessage, sendAdminNotification } from "@/lib/line";
+import { sendPushToOwner } from "@/lib/push";
 
 export async function createReservation(formData: FormData) {
   const supabase = await createClient();
@@ -39,7 +40,10 @@ export async function createReservation(formData: FormData) {
     customer_id = newCustomer.id;
 
     // 管理者に新規顧客登録を通知 (予約画面から)
-    await sendAdminNotification(`【新規顧客が登録されました(予約画面より)】\nお名前：${new_name}様\n電話番号：${new_phone || "未登録"}`);
+    await sendAdminNotification(
+      `【新規顧客が登録されました(予約画面より)】\nお名前：${new_name}様\n電話番号：${new_phone || "未登録"}`,
+      `/customers/${customer_id}`
+    );
   }
 
   if (!customer_id || !visit_date) {
@@ -79,7 +83,10 @@ export async function createReservation(formData: FormData) {
   const { data: bookingCustomer } = await supabase.from("customers").select("name").eq("id", customer_id).single();
   const dateStrShort = format(new Date(visit_date), "M月d日");
   const timeStrShort = visit_time ? visit_time.substring(0, 5) : "時間未定";
-  await sendAdminNotification(`【新しい予約が登録されました】\nお客様：${bookingCustomer?.name || "不明"}様\n日時：${dateStrShort} ${timeStrShort}\n内容：${reserved_content || "未定"}`);
+  await sendAdminNotification(
+    `【新しい予約が登録されました】\nお客様：${bookingCustomer?.name || "不明"}様\n日時：${dateStrShort} ${timeStrShort}\n内容：${reserved_content || "未定"}`,
+    `/treatments/${treatment.id}`
+  );
 
   // LINE自動送信
   try {
@@ -149,6 +156,23 @@ export async function createDetailedTreatment(customerId: string) {
   if (error) {
     console.error("Failed to create detailed treatment:", error);
     throw new Error("Failed to create detailed treatment");
+  }
+
+  // オーナーへカルテ新規登録をプッシュ通知
+  try {
+    const { data: cust } = await supabase
+      .from("customers")
+      .select("name")
+      .eq("id", customerId)
+      .single();
+    await sendPushToOwner({
+      title: "カルテ新規登録",
+      body: `${cust?.name || "お客様"}様（${today} / ${visit_count}回目）の施術シートが作成されました`,
+      url: `/treatments/${treatment.id}`,
+      tag: `shine-treatment-new-${treatment.id}`,
+    });
+  } catch (pushErr) {
+    console.error("Failed to send treatment create push:", pushErr);
   }
 
   revalidatePath(`/customers/${customerId}`);

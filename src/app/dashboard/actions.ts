@@ -5,10 +5,8 @@ import { createClient } from "@/utils/supabase/server";
 import {
   sendLineMessage,
   sendLineImageMessage,
-  sendStaffApprovalRequestLine,
 } from "@/lib/line";
-
-const APP_BASE_URL = "https://salon-emr.vercel.app";
+import { sendPushToStaff } from "@/lib/push";
 
 export async function sendPayrollLineMessage(
   staffLineUserId: string,
@@ -186,29 +184,23 @@ export async function requestStaffApproval(input: RequestStaffApprovalInput) {
     return { success: false, error: `確認依頼の保存に失敗しました: ${upsertErr.message}` };
   }
 
-  // LINE通知を送信（LINE ID がある場合）
-  let lineSent = false;
-  let lineWarning = "";
-  if (input.staffLineUserId && input.staffLineUserId.trim()) {
-    try {
-      const approvalUrl = `${APP_BASE_URL}/my-payroll?year=${input.year}&month=${input.month}`;
-      await sendStaffApprovalRequestLine({
-        to: input.staffLineUserId.trim(),
-        staffName: input.staffName,
-        year: input.year,
-        month: input.month,
-        grandTotal: input.grandTotal,
-        workDays: input.workDays,
-        approvalUrl,
-        statementImageUrl: input.statementImageUrl,
-      });
-      lineSent = true;
-    } catch (err: any) {
-      console.error("Send staff approval request LINE error:", err);
-      lineWarning = err?.message || "LINE通知の送信に失敗しました";
+  // スタッフへ Web プッシュ通知を送信
+  let pushSent = 0;
+  let warning = "";
+  try {
+    const pushRes = await sendPushToStaff(input.staffId, {
+      title: `${input.year}年${input.month}月 施術明細の確認依頼`,
+      body: `${input.staffName}様、明細が確定しました（総支払額 ¥${input.grandTotal.toLocaleString()}）。タップして確認・承認してください。`,
+      url: `/my-payroll?year=${input.year}&month=${input.month}`,
+      tag: `shine-payroll-${input.year}-${mm}`,
+    });
+    pushSent = pushRes.sent;
+    if (pushSent === 0) {
+      warning = `${input.staffName}さんの端末でプッシュ通知がまだONになっていないため、アプリへの公開のみ完了しました`;
     }
-  } else {
-    lineWarning = `${input.staffName}さんのLINE IDが未登録のため、アプリへの公開のみ完了しました`;
+  } catch (err: any) {
+    console.error("Send staff approval request push error:", err);
+    warning = err?.message || "プッシュ通知の送信に失敗しました";
   }
 
   revalidatePath("/dashboard");
@@ -216,8 +208,8 @@ export async function requestStaffApproval(input: RequestStaffApprovalInput) {
 
   return {
     success: true,
-    lineSent,
-    warning: lineWarning || undefined,
+    lineSent: pushSent > 0,
+    warning: warning || undefined,
   };
 }
 

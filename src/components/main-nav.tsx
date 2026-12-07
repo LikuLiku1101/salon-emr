@@ -4,6 +4,7 @@ import { LoadingLink } from "@/components/loading-link";
 import { usePathname } from "next/navigation";
 import { LayoutDashboard, Users, CalendarDays, User, LogOut, TrendingUp, FileText } from "lucide-react";
 import { logout } from "@/app/login/actions";
+import { PushNotificationButton } from "@/components/push-notification-button";
 
 const navItems = [
   { name: "ダッシュボード", href: "/", icon: LayoutDashboard },
@@ -53,8 +54,9 @@ export function MainNav({ staffName }: { staffName?: string }) {
           </div>
         </div>
 
-        {/* ユーザー情報 & ログアウト */}
-        <div className="flex items-center gap-3">
+        {/* ユーザー情報 & 通知設定 & ログアウト */}
+        <div className="flex items-center gap-2 sm:gap-3">
+          <PushNotificationButton />
           <div className="hidden sm:flex flex-col items-end mr-1">
             <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest leading-none">Logged in as</span>
             <span className="text-sm font-black text-gray-800">{staffName || "Staff"}</span>

@@ -329,7 +329,7 @@ export function MyPayrollClient({
         return;
       }
 
-      // 3. DB を approved に更新し、守屋様へ LINE で請求書PDFリンク＋画像を送信
+      // 3. DB を approved に更新し、守屋様へプッシュ通知で請求書PDF到着を通知
       const res = await approveStaffInvoice({
         invoiceId: selectedInvoice.id,
         pdfPath: pdfUpload.data.path,
@@ -339,11 +339,7 @@ export function MyPayrollClient({
       });
 
       if (res.success) {
-        if (res.warning) {
-          toast.warning(res.warning);
-        } else {
-          toast.success("承認が完了し、請求書PDFを守屋様へ送信しました！✨");
-        }
+        toast.success("承認が完了し、請求書PDFを守屋様へ送信しました！✨");
         router.refresh();
       } else {
         toast.error(res.error || "承認処理に失敗しました");
@@ -971,7 +967,7 @@ export function MyPayrollClient({
                       <span className="text-gray-900 font-black">
                         「脱毛サロンSHINE 守屋大志様」宛の請求書PDF
                       </span>
-                      が自動作成され、オーナーのLINEへ送信されます。
+                      が自動作成され、オーナーへプッシュ通知で送信されます。
                     </div>
 
                     <div className="flex flex-col sm:flex-row gap-2.5">

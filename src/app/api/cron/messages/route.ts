@@ -100,7 +100,22 @@ export async function GET(request: Request) {
       }
     }
 
-    return NextResponse.json({ success: true, processed: results.length, details: results });
+    // 3. スタッフ向け「翌日の予約」Webプッシュリマインド（20:00 JST にあわせて送信）
+    let staffReminderResult: any = null;
+    try {
+      const { sendStaffBookingReminders } = await import("@/lib/staff-reminders");
+      staffReminderResult = await sendStaffBookingReminders(true);
+    } catch (staffErr: any) {
+      console.error("Staff tomorrow reminder error:", staffErr);
+      staffReminderResult = { error: staffErr.message };
+    }
+
+    return NextResponse.json({
+      success: true,
+      processed: results.length,
+      details: results,
+      staffTomorrowReminders: staffReminderResult,
+    });
   } catch (error: any) {
     console.error('Cron Error:', error);
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });

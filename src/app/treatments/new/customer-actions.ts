@@ -3,6 +3,7 @@
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { sendPushToOwner } from "@/lib/push";
 
 export async function createNewCustomerAndTreatment(formData: FormData) {
   const supabase = await createClient();
@@ -51,6 +52,18 @@ export async function createNewCustomerAndTreatment(formData: FormData) {
   if (treatmentError || !treatment) {
     console.error("Treatment creation error:", treatmentError);
     throw new Error(`Failed to create treatment: ${treatmentError?.message || 'Unknown error'}`);
+  }
+
+  // オーナーへ新規顧客＋カルテ登録をプッシュ通知
+  try {
+    await sendPushToOwner({
+      title: "新規顧客＆カルテ登録",
+      body: `${name}様（${gender || "未設定"}）の新規登録と施術シート作成が行われました`,
+      url: `/treatments/${treatment.id}`,
+      tag: `shine-customer-treatment-new-${treatment.id}`,
+    });
+  } catch (pushErr) {
+    console.error("Failed to send new customer treatment push:", pushErr);
   }
 
   revalidatePath("/treatments");

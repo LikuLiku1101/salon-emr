@@ -1,3 +1,5 @@
+import { sendPushToOwner } from "@/lib/push";
+
 export async function sendLineMessage(to: string, text: string, skipBcc: boolean = false) {
   const channelAccessToken = process.env.LINE_CHANNEL_ACCESS_TOKEN;
   const adminId = process.env.OWNER_LINE_USER_ID || process.env.ADMIN_LINE_USER_ID;
@@ -29,14 +31,18 @@ export async function sendLineMessage(to: string, text: string, skipBcc: boolean
     throw new Error(`LINE API error: ${JSON.stringify(error)}`);
   }
 
-  // 2. オーナー（守屋様）へ BCC 通知（無限ループ防止のため skipBcc が false で、かつ送信先がオーナー自身でない場合のみ）
-  if (!skipBcc && adminId && to !== adminId) {
+  // 2. オーナー（守屋様）への送信控えは Web プッシュ通知で送信（LINE通数節約）
+  if (!skipBcc && to !== adminId) {
     try {
-      const bccText = `【送信控え】\n宛先ID: ${to}\n内容: ${text}`;
-      // ここでは skipBcc を true にして自分自身への無限呼び出しを防ぐ
-      await sendLineMessage(adminId, bccText, true);
+      const preview = text.replace(/\s+/g, ' ').slice(0, 90);
+      await sendPushToOwner({
+        title: "LINE送信控え",
+        body: preview,
+        url: "/treatments",
+        tag: "shine-line-bcc",
+      });
     } catch (err) {
-      console.error('Failed to send BCC to admin:', err);
+      console.error('Failed to send BCC push to owner:', err);
     }
   }
   
@@ -89,13 +95,17 @@ export async function sendLineImageMessage(
     throw new Error(`LINE API error: ${JSON.stringify(error)}`);
   }
 
-  // オーナー（守屋様）へ BCC 通知（テキスト控え＋画像）
-  if (!skipBcc && adminId && to !== adminId) {
+  // オーナー（守屋様）への送信控えは Web プッシュ通知で送信
+  if (!skipBcc && to !== adminId) {
     try {
-      const bccText = `【送信控え（画像）】\n宛先ID: ${to}${captionText ? `\n${captionText}` : ''}`;
-      await sendLineImageMessage(adminId, imageUrl, bccText, true);
+      await sendPushToOwner({
+        title: "LINE画像送信控え",
+        body: captionText ? captionText.replace(/\s+/g, ' ').slice(0, 90) : "画像を送信しました",
+        url: "/dashboard",
+        tag: "shine-line-img-bcc",
+      });
     } catch (err) {
-      console.error('Failed to send image BCC to admin:', err);
+      console.error('Failed to send image BCC push to owner:', err);
     }
   }
 
@@ -103,20 +113,22 @@ export async function sendLineImageMessage(
 }
 
 /**
- * 管理者（オーナー）への通知用関数
+ * 管理者（オーナー）への通知用関数（Webプッシュ通知へ切替済み）
  */
-export async function sendAdminNotification(text: string) {
-  const adminId = process.env.OWNER_LINE_USER_ID || process.env.ADMIN_LINE_USER_ID;
-  if (!adminId) {
-    console.warn('OWNER_LINE_USER_ID is not set. Admin notification skipped.');
-    return;
-  }
-  
+export async function sendAdminNotification(text: string, url: string = "/") {
   try {
-    // 管理者への通知時は BCC 通知をスキップ（skipBcc: true）
-    await sendLineMessage(adminId, text, true);
+    const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+    const firstLine = lines[0] || "SHINE管理 通知";
+    const title = firstLine.replace(/^【|】$/g, "");
+    const body = lines.slice(1).join(" / ") || firstLine;
+    await sendPushToOwner({
+      title,
+      body: body.slice(0, 140),
+      url,
+      tag: `shine-admin-${Date.now()}`,
+    });
   } catch (err) {
-    console.error('Failed to send admin notification:', err);
+    console.error('Failed to send admin push notification:', err);
   }
 }
 
@@ -537,16 +549,17 @@ export async function sendReceiptToCustomerLine(params: {
 
   await pushLineMessages(to, messages);
 
-  // オーナーへ送信控えを通知
-  if (adminId && to !== adminId) {
+  // オーナーへの領収証送信控えは Web プッシュ通知で送信
+  if (to !== adminId) {
     try {
-      await sendLineMessage(
-        adminId,
-        `【領収証PDF 送信控え】\n宛名：${recipientName}様\n番号：${receiptNumber}\n金額：¥${amount.toLocaleString()}（税込）\n但し書き：${proviso}\nPDF：${pdfUrl}`,
-        true
-      );
+      await sendPushToOwner({
+        title: `領収証PDF 送信控え（${recipientName}様）`,
+        body: `¥${amount.toLocaleString()}（税込） / ${proviso} / No.${receiptNumber}`,
+        url: pdfUrl,
+        tag: `shine-receipt-bcc-${receiptNumber}`,
+      });
     } catch (err) {
-      console.error('Failed to send receipt BCC to admin:', err);
+      console.error('Failed to send receipt BCC push to owner:', err);
     }
   }
 }

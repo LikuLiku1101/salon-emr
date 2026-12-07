@@ -359,7 +359,7 @@ export function StaffReportCard({
     const actionLabel = invoice ? "内容を更新して再依頼" : "確認依頼を送信";
     if (
       !window.confirm(
-        `${staff.name}さんへ ${year}年${month}月分の施術明細（総支払額 ¥${summary.grandTotal.toLocaleString()}）の${actionLabel}してよろしいですか？\n\nスタッフ専用画面で承認できるようになり、LINEにも通知が届きます。`
+        `${staff.name}さんへ ${year}年${month}月分の施術明細（総支払額 ¥${summary.grandTotal.toLocaleString()}）の${actionLabel}してよろしいですか？\n\nスタッフ専用画面で承認できるようになり、プッシュ通知が届きます。`
       )
     ) {
       return;
@@ -418,7 +418,7 @@ export function StaffReportCard({
         if (res.warning) {
           toast.warning(res.warning);
         } else {
-          toast.success(`${staff.name}さんへ確認依頼をLINE送信しました！✨`);
+          toast.success(`${staff.name}さんへ確認依頼をプッシュ通知で送信しました！✨`);
         }
       } else {
         toast.error(res.error || "確認依頼の送信に失敗しました");

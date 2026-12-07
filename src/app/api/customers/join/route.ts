@@ -162,7 +162,8 @@ export async function POST(request: Request) {
         const welcomeMsg = `${target.name}様\nありがとうございます。LINE連携が完了いたしました😊\n今後は予約の確認やリマインドをこちらからお届けいたします。`;
         await sendLineMessage(line_user_id, welcomeMsg);
         await sendAdminNotification(
-          `【お客様がLINE連携を完了しました】\n対象：${target.name}様（専用QRより紐付け）`
+          `【お客様がLINE連携を完了しました】\n対象：${target.name}様（専用QRより紐付け）`,
+          `/customers/${target.id}`
         );
       } catch (err) {
         console.error("Welcome message failed:", err);
@@ -256,7 +257,8 @@ export async function POST(request: Request) {
             ? `\n（※お客様入力名：${name}）`
             : "";
         await sendAdminNotification(
-          `【お客様がLINE連携を完了しました】\n対象：${displayName}様（既存顧客・${matchReason}）${nameNote}`
+          `【お客様がLINE連携を完了しました】\n対象：${displayName}様（既存顧客・${matchReason}）${nameNote}`,
+          `/customers/${existing.id}`
         );
       } catch (err) {
         console.error("Welcome message failed:", err);
@@ -295,7 +297,8 @@ export async function POST(request: Request) {
         const welcomeMsg = `${name}様\nありがとうございます。LINE連携が完了いたしました😊`;
         await sendLineMessage(line_user_id, welcomeMsg);
         await sendAdminNotification(
-          `【新規顧客が自分でLINE連携・登録しました】\nお名前：${name}様 (${gender || "未選択"})\n電話番号：${phone}`
+          `【新規顧客が自分でLINE連携・登録しました】\nお名前：${name}様 (${gender || "未選択"})\n電話番号：${phone}`,
+          `/customers/${newData.id}`
         );
       } catch (err) {
         console.error("Welcome message failed:", err);

@@ -2,13 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/utils/supabase/server";
-import {
-  sendInvoiceApprovedToOwnerLine,
-  sendAdminNotification,
-} from "@/lib/line";
+import { sendPushToOwner } from "@/lib/push";
 import type { StaffIssuerProfile } from "@/lib/invoice-pdf";
-
-const APP_BASE_URL = "https://salon-emr.vercel.app";
 
 async function getCurrentStaff() {
   const supabase = await createClient();
@@ -134,36 +129,20 @@ export async function approveStaffInvoice(input: {
     };
   }
 
-  // オーナー（守屋様）宛に請求書PDFリンク付きカード＋請求書画像をLINE送信
-  const bankParts = [
-    input.issuerSnapshot.bankName,
-    input.issuerSnapshot.bankBranch,
-    input.issuerSnapshot.bankAccountNumber
-      ? `${input.issuerSnapshot.bankAccountType || "普通"} ${input.issuerSnapshot.bankAccountNumber}`
-      : "",
-    input.issuerSnapshot.bankAccountHolder ? `(${input.issuerSnapshot.bankAccountHolder})` : "",
-  ].filter(Boolean);
-
+  // オーナー（守屋様）宛に請求書到着を Web プッシュ通知で送信
   try {
-    await sendInvoiceApprovedToOwnerLine({
-      staffName: staff.name || invoice.staff_name,
-      year: invoice.year,
-      month: invoice.month,
-      invoiceNumber: invoice.invoice_number,
-      grandTotal: invoice.grand_total,
-      pdfUrl: input.pdfUrl,
-      imageUrl: input.imageUrl,
-      dashboardUrl: `${APP_BASE_URL}/dashboard?year=${invoice.year}&month=${invoice.month}`,
-      bankSummary: bankParts.length > 0 ? bankParts.join(" ") : undefined,
+    const staffLabel = staff.name || invoice.staff_name;
+    const pushRes = await sendPushToOwner({
+      title: `請求書が届きました（${staffLabel}）`,
+      body: `${invoice.year}年${invoice.month}月分 / 総支払額 ¥${invoice.grand_total.toLocaleString()}（タップしてPDF確認）`,
+      url: `/dashboard?year=${invoice.year}&month=${invoice.month}`,
+      tag: `shine-invoice-approved-${invoice.id}`,
     });
-  } catch (lineErr: any) {
-    console.error("sendInvoiceApprovedToOwnerLine error:", lineErr);
-    revalidatePath("/my-payroll");
-    revalidatePath("/dashboard");
-    return {
-      success: true,
-      warning: "請求書は発行されましたが、オーナー宛LINE通知の送信に失敗しました",
-    };
+    if (pushRes.sent === 0) {
+      console.warn("Owner has no push subscriptions registered yet.");
+    }
+  } catch (pushErr: any) {
+    console.error("sendInvoiceApprovedToOwner push error:", pushErr);
   }
 
   revalidatePath("/my-payroll");
@@ -208,10 +187,13 @@ export async function requestInvoiceRevision(invoiceId: string, comment: string)
     return { success: false, error: "修正依頼の送信に失敗しました" };
   }
 
-  // オーナー（守屋様）へLINE通知
-  await sendAdminNotification(
-    `【施術明細の修正依頼】\nスタッフ：${staff.name}様\n対象月：${invoice.year}年${invoice.month}月\nコメント：${trimmed}\n\nダッシュボードよりご確認ください：\n${APP_BASE_URL}/dashboard?year=${invoice.year}&month=${invoice.month}`
-  );
+  // オーナー（守屋様）へ Web プッシュ通知
+  await sendPushToOwner({
+    title: `施術明細の修正依頼（${staff.name}）`,
+    body: `${invoice.year}年${invoice.month}月分：${trimmed}`,
+    url: `/dashboard?year=${invoice.year}&month=${invoice.month}`,
+    tag: `shine-invoice-rev-${invoice.id}`,
+  });
 
   revalidatePath("/my-payroll");
   revalidatePath("/dashboard");

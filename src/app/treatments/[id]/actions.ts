@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
 import { sendLineMessage, sendReceiptToCustomerLine } from "@/lib/line";
+import { sendPushToOwner } from "@/lib/push";
 
 export async function saveTreatmentDetails(
   treatmentId: string, 
@@ -245,6 +246,32 @@ export async function saveTreatmentDetails(
       
       revalidatePath(`/customers/${current.customer_id}`);
     }
+  }
+
+  // 4. オーナーへカルテ登録・編集完了をプッシュ通知
+  try {
+    const [{ data: cust }, { data: stf }] = await Promise.all([
+      supabase.from("customers").select("name").eq("id", current.customer_id).single(),
+      (staff_id || current.staff_id)
+        ? supabase.from("staff").select("name").eq("id", staff_id || current.staff_id).single()
+        : Promise.resolve({ data: null }),
+    ]);
+    const finalDate = updateData.visit_date || current.visit_date || "";
+    const finalStatus = updateData.status || current.status || "通常";
+    const finalAmount =
+      finalStatus === "キャンセル"
+        ? (updateData.cancellation_fee ?? current.cancellation_fee ?? 0)
+        : (updateData.payment_amount ?? current.payment_amount ?? 0);
+    const staffLabel = stf?.name ? ` / 担当:${stf.name}` : "";
+    const statusLabel = finalStatus === "キャンセル" ? "【キャンセル】" : "";
+    await sendPushToOwner({
+      title: `カルテ更新${statusLabel}`,
+      body: `${cust?.name || "お客様"}様（${finalDate}${staffLabel} / ¥${Number(finalAmount || 0).toLocaleString()}）のカルテが保存されました`,
+      url: `/treatments/${treatmentId}`,
+      tag: `shine-treatment-edit-${treatmentId}`,
+    });
+  } catch (pushErr) {
+    console.error("Failed to send treatment edit push:", pushErr);
   }
 
   revalidatePath(`/treatments/${treatmentId}`);
