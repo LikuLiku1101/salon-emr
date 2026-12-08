@@ -20,6 +20,62 @@ export async function updateSession(request: NextRequest) {
   const requestHeaders = new Headers(request.headers)
   requestHeaders.delete(VERIFIED_USER_EMAIL_HEADER)
 
+  // /login への直接アクセス（ホーム画面ショートカットやブックマークが /login になっている場合など）:
+  // すでにログイン済みであればログイン画面を出さず即座にホーム（または next）へ転送する
+  if (pathname === '/login' && request.method === 'GET') {
+    const hasReason = request.nextUrl.searchParams.has('reason')
+    if (!hasReason && hasAuthCookie(request)) {
+      const loginCookies: Array<{ name: string; value: string; options: any }> = []
+      const loginSupabase = createServerClient(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+        {
+          cookies: {
+            getAll() {
+              return request.cookies.getAll()
+            },
+            setAll(cookiesToSet) {
+              loginCookies.length = 0
+              cookiesToSet.forEach(({ name, value, options }) => {
+                request.cookies.set(name, value)
+                loginCookies.push({ name, value, options })
+              })
+            },
+          },
+        }
+      )
+
+      const {
+        data: { user: existingUser },
+      } = await loginSupabase.auth.getUser()
+
+      if (existingUser) {
+        const nextRaw = request.nextUrl.searchParams.get('next') || '/'
+        const safeNext =
+          nextRaw.startsWith('/') && !nextRaw.startsWith('//') && !nextRaw.startsWith('/login')
+            ? nextRaw
+            : '/'
+        const redirectRes = NextResponse.redirect(new URL(safeNext, request.url))
+        loginCookies.forEach(({ name, value, options }) => {
+          redirectRes.cookies.set(name, value, {
+            ...options,
+            path: '/',
+            sameSite: 'lax',
+            secure: process.env.NODE_ENV === 'production',
+            ...(value
+              ? {
+                  maxAge: ONE_YEAR_SECONDS,
+                  expires: new Date(Date.now() + ONE_YEAR_SECONDS * 1000),
+                }
+              : {}),
+          })
+        })
+        return redirectRes
+      }
+    }
+    return NextResponse.next({ request: { headers: requestHeaders } })
+  }
+
   // 認証不要の公開パス・APIはそのまま通す
   if (
     pathname.startsWith('/login') ||
