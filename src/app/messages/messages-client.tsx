@@ -63,12 +63,15 @@ export function MessagesClient({
   const fetchThreads = useCallback(async (silent = false) => {
     if (!silent) setIsRefreshing(true);
     try {
-      const res = await fetch("/api/line/messages?mode=threads", {
+      const url = silent
+        ? "/api/line/messages?mode=threads&bg=1"
+        : "/api/line/messages?mode=threads";
+      const res = await fetch(url, {
         cache: "no-store",
       });
       if (!res.ok) return;
       const data = await res.json();
-      if (!data.success) return;
+      if (!data.success || data.skipped) return;
 
       setThreads(data.threads || []);
       setTableMissing(Boolean(data.tableMissing));

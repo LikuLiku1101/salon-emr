@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient, createAdminClient } from "@/utils/supabase/server";
+import { hasFreshAccessToken } from "@/utils/supabase/token-check";
 import { sendLineMessage, sendLineImageMessage } from "@/lib/line";
 
 export interface LineMessageItem {
@@ -18,6 +19,16 @@ export interface LineMessageItem {
 
 export async function GET(request: Request) {
   try {
+    const { searchParams } = new URL(request.url);
+    const mode = searchParams.get("mode");
+    const isBackground = searchParams.get("bg") === "1" || mode === "unreadCount";
+
+    // バックグラウンド通信時に access_token が期限切れなら、
+    // ここでリフレッシュトークンを回転させず静かにスキップ（ログアウト事故防止）
+    if (isBackground && !(await hasFreshAccessToken())) {
+      return NextResponse.json({ success: true, skipped: true });
+    }
+
     const supabase = await createClient();
     const {
       data: { user },
@@ -28,8 +39,6 @@ export async function GET(request: Request) {
     }
 
     const admin = createAdminClient();
-    const { searchParams } = new URL(request.url);
-    const mode = searchParams.get("mode");
 
     // 1. 未読総数のみ返す軽量モード
     if (mode === "unreadCount") {

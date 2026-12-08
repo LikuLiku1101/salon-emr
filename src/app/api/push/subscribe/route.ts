@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient, createAdminClient } from "@/utils/supabase/server";
+import { hasFreshAccessToken } from "@/utils/supabase/token-check";
 import { sendPushToStaff } from "@/lib/push";
 
 async function getAuthenticatedStaff() {
@@ -24,13 +25,18 @@ async function getAuthenticatedStaff() {
 
 export async function POST(request: Request) {
   try {
+    const body = await request.json();
+    const { subscription, sendTest } = body;
+
+    // 起動時の自動同期（sendTest === false）でトークン期限切れ時はリフレッシュを起こさずスキップ
+    if (!sendTest && !(await hasFreshAccessToken())) {
+      return NextResponse.json({ success: true, skipped: true });
+    }
+
     const staff = await getAuthenticatedStaff();
     if (!staff) {
       return NextResponse.json({ success: false, error: "ログインが必要です" }, { status: 401 });
     }
-
-    const body = await request.json();
-    const { subscription, sendTest } = body;
 
     if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
       return NextResponse.json(

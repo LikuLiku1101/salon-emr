@@ -122,7 +122,7 @@ export default function LoginPage() {
               &copy; 2026 SHINE Salon Management
             </p>
             {authReason && (
-              <p className="text-[9px] text-gray-300 font-mono">
+              <p className="text-[10px] text-gray-400 font-mono">
                 code: {authReason}
               </p>
             )}

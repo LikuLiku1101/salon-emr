@@ -2,6 +2,7 @@ import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 
 const ONE_YEAR_SECONDS = 60 * 60 * 24 * 365
+export const VERIFIED_USER_EMAIL_HEADER = 'x-shine-verified-email'
 
 /**
  * リクエストの Cookie に Supabase 認証トークンが存在するか判定
@@ -15,6 +16,10 @@ function hasAuthCookie(request: NextRequest): boolean {
 export async function updateSession(request: NextRequest) {
   const pathname = request.nextUrl.pathname
 
+  // クライアントからの偽装防止のため内部認証ヘッダーを必ず除去
+  const requestHeaders = new Headers(request.headers)
+  requestHeaders.delete(VERIFIED_USER_EMAIL_HEADER)
+
   // 認証不要の公開パス・APIはそのまま通す
   if (
     pathname.startsWith('/login') ||
@@ -22,12 +27,10 @@ export async function updateSession(request: NextRequest) {
     pathname.startsWith('/join') ||
     pathname.startsWith('/api')
   ) {
-    return NextResponse.next({ request })
+    return NextResponse.next({ request: { headers: requestHeaders } })
   }
 
-  // Next.js の <Link> 裏プリフェッチは絶対に Server Component (layout.tsx 等) へ到達させない。
-  // （Server Component では Cookie を書き換えられないため、トークン期限切れ時に
-  //   リフレッシュトークンだけ消費してブラウザへ保存できず強制ログアウトするのを防ぐ）
+  // Next.js の <Link> 裏プリフェッチは絶対に Server Component へ到達させない
   const isPrefetch =
     request.headers.get('next-router-prefetch') === '1' ||
     request.headers.get('purpose') === 'prefetch' ||
@@ -38,10 +41,7 @@ export async function updateSession(request: NextRequest) {
   }
 
   const hadCookie = hasAuthCookie(request)
-
-  let supabaseResponse = NextResponse.next({
-    request,
-  })
+  const pendingCookies: Array<{ name: string; value: string; options: any }> = []
 
   const supabase = createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -52,24 +52,11 @@ export async function updateSession(request: NextRequest) {
           return request.cookies.getAll()
         },
         setAll(cookiesToSet) {
-          cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
-          supabaseResponse = NextResponse.next({
-            request,
+          pendingCookies.length = 0
+          cookiesToSet.forEach(({ name, value, options }) => {
+            request.cookies.set(name, value)
+            pendingCookies.push({ name, value, options })
           })
-          cookiesToSet.forEach(({ name, value, options }) =>
-            supabaseResponse.cookies.set(name, value, {
-              ...options,
-              path: '/',
-              sameSite: 'lax',
-              secure: process.env.NODE_ENV === 'production',
-              ...(value
-                ? {
-                    maxAge: ONE_YEAR_SECONDS,
-                    expires: new Date(Date.now() + ONE_YEAR_SECONDS * 1000),
-                  }
-                : {}),
-            })
-          )
         },
       },
     }
@@ -109,6 +96,39 @@ export async function updateSession(request: NextRequest) {
     url.search = `?${params.toString()}`
     return NextResponse.redirect(url)
   }
+
+  // Server Component (RootLayout 等) が二重に getUser() してトークンを消費しないよう、
+  // 検証済みメールと更新後 Cookie をリクエストヘッダーに反映して渡す
+  if (user.email) {
+    requestHeaders.set(VERIFIED_USER_EMAIL_HEADER, user.email)
+  }
+  const updatedCookieHeader = request.cookies
+    .getAll()
+    .filter((c) => c.value !== '')
+    .map((c) => `${c.name}=${c.value}`)
+    .join('; ')
+  if (updatedCookieHeader) {
+    requestHeaders.set('cookie', updatedCookieHeader)
+  }
+
+  const supabaseResponse = NextResponse.next({
+    request: { headers: requestHeaders },
+  })
+
+  pendingCookies.forEach(({ name, value, options }) => {
+    supabaseResponse.cookies.set(name, value, {
+      ...options,
+      path: '/',
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      ...(value
+        ? {
+            maxAge: ONE_YEAR_SECONDS,
+            expires: new Date(Date.now() + ONE_YEAR_SECONDS * 1000),
+          }
+        : {}),
+    })
+  })
 
   return supabaseResponse
 }

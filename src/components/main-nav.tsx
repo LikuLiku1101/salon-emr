@@ -42,12 +42,10 @@ export function MainNav({ staffName }: { staffName?: string }) {
       if (document.visibilityState === "visible") {
         fetchUnread();
       }
-    }, 45000);
-    window.addEventListener("focus", fetchUnread);
+    }, 60000);
     return () => {
       active = false;
       clearInterval(timer);
-      window.removeEventListener("focus", fetchUnread);
     };
   }, [pathname]);
 

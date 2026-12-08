@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { headers } from "next/headers";
 import "./globals.css";
 import { MainNav } from "@/components/main-nav";
-import { createClient } from "@/utils/supabase/server";
+import { createAdminClient } from "@/utils/supabase/server";
+import { VERIFIED_USER_EMAIL_HEADER } from "@/utils/supabase/middleware";
 import { Toaster } from "sonner";
 
 const geistSans = Geist({
@@ -27,7 +29,7 @@ export const metadata: Metadata = {
     statusBarStyle: "black-translucent",
     capable: true,
   },
-  manifest: "/manifest.json",
+  manifest: "/manifest.webmanifest",
 };
 
 export const viewport = {
@@ -43,18 +45,21 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
-  
-  // スタッフ名を取得 (email で紐付け)
-  let staffName = user?.email || "";
-  if (user?.email) {
-    const { data: staff } = await supabase
+  // middleware.ts で検証済みのユーザーメールのみを参照する。
+  // （Server Component 内で supabase.auth.getUser() を呼ばないことで、
+  //   404 や並列リクエスト時にリフレッシュトークンを消費してログアウトする事故を完全に防ぐ）
+  const headerList = await headers();
+  const verifiedEmail = headerList.get(VERIFIED_USER_EMAIL_HEADER);
+
+  let staffName = verifiedEmail || "";
+  if (verifiedEmail) {
+    const admin = createAdminClient();
+    const { data: staff } = await admin
       .from("staff")
       .select("name")
-      .eq("email", user.email)
-      .single();
-    if (staff) staffName = staff.name;
+      .eq("email", verifiedEmail)
+      .maybeSingle();
+    if (staff?.name) staffName = staff.name;
   }
 
   return (
@@ -62,7 +67,7 @@ export default async function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-50 min-h-screen`}
       >
-        {user && <MainNav staffName={staffName} />}
+        {verifiedEmail && <MainNav staffName={staffName} />}
         <main>{children}</main>
         <Toaster position="top-center" richColors />
       </body>

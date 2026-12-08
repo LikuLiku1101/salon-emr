@@ -118,13 +118,14 @@ export function LineChatPanel({
         if (customerId) params.set("customerId", customerId);
         if (initialLineUserId) params.set("lineUserId", initialLineUserId);
         if (opts?.markRead) params.set("markRead", "1");
+        if (opts?.silent) params.set("bg", "1");
 
         const res = await fetch(`/api/line/messages?${params.toString()}`, {
           cache: "no-store",
         });
         if (!res.ok) return;
         const data = await res.json();
-        if (!data.success) return;
+        if (!data.success || data.skipped) return;
 
         setResolvedLineUserId(data.lineUserId || null);
         setTableMissing(Boolean(data.tableMissing));
