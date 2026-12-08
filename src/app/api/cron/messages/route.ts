@@ -23,7 +23,7 @@ export async function GET(request: Request) {
     // -----------------------------------------------------------------
     const { data: eveningTreatments } = await supabase
       .from('treatments')
-      .select('id, customers ( name, line_user_id )')
+      .select('id, customer_id, visit_date, customers ( name, line_user_id )')
       .eq('visit_date', todayStr)
       .eq('visit_count', 1)
       .eq('evening_notified', false)
@@ -32,7 +32,21 @@ export async function GET(request: Request) {
     for (const t of (eveningTreatments || [])) {
       const customer = (t as any).customers;
       if (customer?.line_user_id) {
-        const message = `${customer.name}様\n本日はご来店ありがとうございました。\n当店の施術はいかがだったでしょうか？何かお気づきの点がございましたら、こちらのLINEからご連絡頂ければと思います。\nまた、施術後は\n・過度な飲酒はお控えください。\n・赤みが出た場合は、固く搾ったタオルなどで冷やしていただき、十分に保湿をお願い致します。\n\n次回の施術は本日より概ね20日以降でのご予約をお願いします。\nご連絡をお待ちしております。`;
+        // すでに次回予約が決まっているかチェック
+        const { count: nextBookingCount } = await supabase
+          .from('treatments')
+          .select('id', { count: 'exact', head: true })
+          .eq('customer_id', t.customer_id)
+          .gt('visit_date', t.visit_date)
+          .neq('status', 'キャンセル');
+
+        const baseMessage = `${customer.name}様\n本日はご来店ありがとうございました。\n当店の施術はいかがだったでしょうか？何かお気づきの点がございましたら、こちらのLINEからご連絡頂ければと思います。\nまた、施術後は\n・過度な飲酒はお控えください。\n・赤みが出た場合は、固く搾ったタオルなどで冷やしていただき、十分に保湿をお願い致します。`;
+        const closingMessage =
+          (nextBookingCount || 0) === 0
+            ? `\n\n次回の施術は本日より概ね20日以降でのご予約をお願いします。\nご連絡をお待ちしております。`
+            : `\n\n次回のご来店も心よりお待ちしております。`;
+
+        const message = `${baseMessage}${closingMessage}`;
         await sendLineMessage(customer.line_user_id, message);
         await supabase.from('treatments').update({ evening_notified: true }).eq('id', t.id);
         results.push({ customer: customer.name, type: 'evening', status: 'success' });
