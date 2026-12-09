@@ -183,6 +183,19 @@ export async function POST(request: Request) {
       const lineUserId: string | undefined = event?.source?.userId;
       if (!lineUserId) continue;
 
+      // アプリ側でブロック済みのアカウントからのメッセージは保存・通知とも完全スルー
+      const { data: blockedRow } = await supabase
+        .from("line_messages")
+        .select("id")
+        .eq("line_user_id", lineUserId)
+        .eq("message_type", "blocked")
+        .limit(1)
+        .maybeSingle();
+
+      if (blockedRow) {
+        continue;
+      }
+
       const msg = event.message || {};
       const lineMessageId: string | null = msg.id || null;
       const rawType: string = msg.type || "other";

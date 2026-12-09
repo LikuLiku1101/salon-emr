@@ -10,12 +10,16 @@ import {
   User,
   ExternalLink,
   Loader2,
+  Trash2,
+  Ban,
+  ShieldCheck,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LineChatPanel } from "@/components/line-chat-panel";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 
 interface LineThread {
   line_user_id: string;
@@ -26,6 +30,12 @@ interface LineThread {
   last_direction: string;
   last_message_at: string;
   unread_count: number;
+}
+
+interface BlockedLineUser {
+  line_user_id: string;
+  display_name: string;
+  blocked_at: string;
 }
 
 function formatThreadTime(iso: string) {
@@ -52,12 +62,15 @@ export function MessagesClient({
   initialLineUserId: string | null;
 }) {
   const [threads, setThreads] = useState<LineThread[]>([]);
+  const [blockedUsers, setBlockedUsers] = useState<BlockedLineUser[]>([]);
+  const [showBlockedList, setShowBlockedList] = useState(false);
   const [selectedLineUserId, setSelectedLineUserId] = useState<string | null>(
     initialLineUserId
   );
   const [searchQuery, setSearchQuery] = useState("");
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isDeletingId, setIsDeletingId] = useState<string | null>(null);
   const [tableMissing, setTableMissing] = useState(false);
 
   const fetchThreads = useCallback(async (silent = false) => {
@@ -74,6 +87,7 @@ export function MessagesClient({
       if (!data.success || data.skipped) return;
 
       setThreads(data.threads || []);
+      setBlockedUsers(data.blockedUsers || []);
       setTableMissing(Boolean(data.tableMissing));
     } catch (err) {
       console.error("Failed to load threads:", err);
@@ -132,10 +146,77 @@ export function MessagesClient({
     );
   };
 
+  const handleDeleteOrBlock = async (
+    lineUserId: string,
+    displayName: string,
+    mode: "delete" | "block"
+  ) => {
+    const confirmMsg =
+      mode === "block"
+        ? `「${displayName}」のトーク履歴を削除し、今後アプリ側でも受信・プッシュ通知をブロックしますか？\n（※営業LINE対策に便利です。あとから解除もできます）`
+        : `「${displayName}」のトーク履歴をアプリから削除しますか？\n（※顧客データ本体は削除されません）`;
+
+    if (!window.confirm(confirmMsg)) return;
+
+    setIsDeletingId(lineUserId);
+    try {
+      const res = await fetch("/api/line/messages", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lineUserId, mode, displayName }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        toast.error(data.error || "操作に失敗しました");
+        return;
+      }
+
+      setThreads((prev) => prev.filter((t) => t.line_user_id !== lineUserId));
+      if (selectedLineUserId === lineUserId) {
+        setSelectedLineUserId(null);
+      }
+      toast.success(
+        mode === "block"
+          ? `「${displayName}」を削除してブロックしました`
+          : `「${displayName}」のトークを削除しました`
+      );
+      fetchThreads(true);
+    } catch (err) {
+      console.error("delete/block error:", err);
+      toast.error("処理中にエラーが発生しました");
+    } finally {
+      setIsDeletingId(null);
+    }
+  };
+
+  const handleUnblock = async (user: BlockedLineUser) => {
+    if (!window.confirm(`「${user.display_name}」のブロックを解除しますか？`)) return;
+    setIsDeletingId(user.line_user_id);
+    try {
+      const res = await fetch("/api/line/messages", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lineUserId: user.line_user_id, mode: "unblock" }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        toast.error(data.error || "解除に失敗しました");
+        return;
+      }
+      setBlockedUsers((prev) => prev.filter((b) => b.line_user_id !== user.line_user_id));
+      toast.success(`「${user.display_name}」のブロックを解除しました`);
+    } catch (err) {
+      console.error("unblock error:", err);
+      toast.error("解除中にエラーが発生しました");
+    } finally {
+      setIsDeletingId(null);
+    }
+  };
+
   return (
     <div className="min-h-[calc(100vh-64px)] bg-slate-50 p-3 sm:p-6">
       <div className="max-w-6xl mx-auto space-y-4">
-        <header className="flex items-center justify-between gap-3">
+        <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-[#06C755] text-white flex items-center justify-center shadow-xs">
               <MessageCircle className="w-5 h-5" />
@@ -150,18 +231,76 @@ export function MessagesClient({
             </div>
           </div>
 
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => fetchThreads()}
-            disabled={isRefreshing}
-            className="bg-white font-bold text-xs"
-          >
-            <RefreshCw className={cn("w-3.5 h-3.5 mr-1.5", isRefreshing && "animate-spin")} />
-            更新
-          </Button>
+          <div className="flex items-center gap-2">
+            {blockedUsers.length > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setShowBlockedList((v) => !v)}
+                className={cn(
+                  "text-xs font-bold",
+                  showBlockedList
+                    ? "bg-red-50 border-red-300 text-red-700"
+                    : "bg-white text-slate-600"
+                )}
+              >
+                <Ban className="w-3.5 h-3.5 mr-1 text-red-500" />
+                ブロック中 ({blockedUsers.length})
+              </Button>
+            )}
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => fetchThreads()}
+              disabled={isRefreshing}
+              className="bg-white font-bold text-xs"
+            >
+              <RefreshCw className={cn("w-3.5 h-3.5 mr-1.5", isRefreshing && "animate-spin")} />
+              更新
+            </Button>
+          </div>
         </header>
+
+        {/* ブロック中アカウント管理パネル */}
+        {showBlockedList && blockedUsers.length > 0 && (
+          <div className="bg-white border border-red-200 rounded-2xl p-4 shadow-xs space-y-2.5">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-black text-red-700 flex items-center gap-1.5">
+                <Ban className="w-3.5 h-3.5" />
+                アプリ側でブロック中のアカウント（受信・通知を遮断中）
+              </h2>
+            </div>
+            <div className="divide-y divide-slate-100">
+              {blockedUsers.map((u) => (
+                <div
+                  key={u.line_user_id}
+                  className="py-2 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <span className="font-black text-gray-800">{u.display_name}</span>
+                    <span className="text-[10px] text-slate-400 ml-2 font-mono">
+                      {u.line_user_id.slice(0, 10)}...
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={isDeletingId === u.line_user_id}
+                    onClick={() => handleUnblock(u)}
+                    className="h-7 text-[11px] font-bold bg-white"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 mr-1 text-emerald-600" />
+                    ブロック解除
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {tableMissing && (
           <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold">
@@ -208,13 +347,13 @@ export function MessagesClient({
               ) : (
                 filteredThreads.map((t) => {
                   const isSelected = t.line_user_id === selectedLineUserId;
+                  const isBusy = isDeletingId === t.line_user_id;
                   return (
-                    <button
+                    <div
                       key={t.line_user_id}
-                      type="button"
                       onClick={() => handleSelectThread(t.line_user_id)}
                       className={cn(
-                        "w-full text-left px-3.5 py-3 flex items-center gap-3 transition-colors hover:bg-slate-50",
+                        "w-full text-left px-3.5 py-3 flex items-center gap-3 transition-colors hover:bg-slate-50 cursor-pointer group",
                         isSelected && "bg-emerald-50/70"
                       )}
                     >
@@ -254,14 +393,32 @@ export function MessagesClient({
                             {t.last_direction === "outgoing" ? "送信: " : ""}
                             {t.last_message}
                           </p>
-                          {t.unread_count > 0 && (
-                            <span className="min-w-5 h-5 px-1.5 rounded-full bg-[#06C755] text-white text-[10px] font-black flex items-center justify-center shrink-0">
-                              {t.unread_count}
-                            </span>
-                          )}
+                          <div className="flex items-center gap-1 shrink-0">
+                            {t.unread_count > 0 && (
+                              <span className="min-w-5 h-5 px-1.5 rounded-full bg-[#06C755] text-white text-[10px] font-black flex items-center justify-center">
+                                {t.unread_count}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteOrBlock(t.line_user_id, t.display_name, "delete");
+                              }}
+                              title="このトークを削除"
+                              className="p-1.5 rounded-lg text-slate-300 hover:text-red-500 hover:bg-red-50 transition-colors"
+                            >
+                              {isBusy ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          </div>
                         </div>
                       </div>
-                    </button>
+                    </div>
                   );
                 })
               )}
@@ -277,7 +434,7 @@ export function MessagesClient({
           >
             {activeThread ? (
               <>
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <Button
                     type="button"
                     variant="ghost"
@@ -289,20 +446,58 @@ export function MessagesClient({
                     一覧へ戻る
                   </Button>
 
-                  {activeThread.customer_id ? (
-                    <Link
-                      href={`/customers/${activeThread.customer_id}`}
-                      className="ml-auto inline-flex items-center gap-1.5 text-xs font-black text-[var(--salon-purple)] hover:underline bg-white px-3 py-1.5 rounded-lg border border-purple-200 shadow-2xs"
+                  <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+                    {activeThread.customer_id ? (
+                      <Link
+                        href={`/customers/${activeThread.customer_id}`}
+                        className="inline-flex items-center gap-1.5 text-xs font-black text-[var(--salon-purple)] hover:underline bg-white px-3 py-1.5 rounded-lg border border-purple-200 shadow-2xs"
+                      >
+                        <User className="w-3.5 h-3.5" />
+                        顧客詳細・カルテ
+                        <ExternalLink className="w-3 h-3" />
+                      </Link>
+                    ) : (
+                      <span className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
+                        ※未連携ユーザー
+                      </span>
+                    )}
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={isDeletingId === activeThread.line_user_id}
+                      onClick={() =>
+                        handleDeleteOrBlock(
+                          activeThread.line_user_id,
+                          activeThread.display_name,
+                          "delete"
+                        )
+                      }
+                      className="h-8 text-xs font-bold bg-white text-slate-600 hover:text-red-600 hover:border-red-200 hover:bg-red-50"
                     >
-                      <User className="w-3.5 h-3.5" />
-                      顧客詳細・カルテを見る
-                      <ExternalLink className="w-3 h-3" />
-                    </Link>
-                  ) : (
-                    <span className="ml-auto text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
-                      ※顧客未連携のLINEユーザーです（そのまま返信は可能）
-                    </span>
-                  )}
+                      <Trash2 className="w-3.5 h-3.5 mr-1" />
+                      トーク削除
+                    </Button>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={isDeletingId === activeThread.line_user_id}
+                      onClick={() =>
+                        handleDeleteOrBlock(
+                          activeThread.line_user_id,
+                          activeThread.display_name,
+                          "block"
+                        )
+                      }
+                      className="h-8 text-xs font-bold bg-white text-red-600 border-red-200 hover:bg-red-50"
+                    >
+                      <Ban className="w-3.5 h-3.5 mr-1" />
+                      削除＆ブロック
+                    </Button>
+                  </div>
                 </div>
 
                 <LineChatPanel

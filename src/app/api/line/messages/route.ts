@@ -85,6 +85,23 @@ export async function GET(request: Request) {
         }
       }
 
+      const blockedMap = new Map<
+        string,
+        { line_user_id: string; display_name: string; blocked_at: string }
+      >();
+      for (const m of messages || []) {
+        if (m.message_type === "blocked") {
+          const matchedCustomer = customerByLineId.get(m.line_user_id);
+          if (!blockedMap.has(m.line_user_id)) {
+            blockedMap.set(m.line_user_id, {
+              line_user_id: m.line_user_id,
+              display_name: matchedCustomer?.name || m.sender_name || "LINEユーザー（未連携）",
+              blocked_at: m.created_at,
+            });
+          }
+        }
+      }
+
       const threadMap = new Map<
         string,
         {
@@ -103,6 +120,7 @@ export async function GET(request: Request) {
 
       for (const m of messages || []) {
         const uid = m.line_user_id;
+        if (m.message_type === "blocked" || blockedMap.has(uid)) continue;
         const matchedCustomer = customerByLineId.get(uid);
         const isUnread = m.direction === "incoming" && !m.is_read;
         if (isUnread) totalUnread += 1;
@@ -137,6 +155,7 @@ export async function GET(request: Request) {
       return NextResponse.json({
         success: true,
         threads: Array.from(threadMap.values()),
+        blockedUsers: Array.from(blockedMap.values()),
         totalUnread,
       });
     }
@@ -192,6 +211,7 @@ export async function GET(request: Request) {
       .from("line_messages")
       .select("*")
       .eq("line_user_id", lineUserId)
+      .neq("message_type", "blocked")
       .order("created_at", { ascending: false })
       .limit(200);
 
@@ -324,6 +344,72 @@ export async function POST(request: Request) {
     console.error("[API /api/line/messages POST] Error:", error);
     return NextResponse.json(
       { success: false, error: error?.message || "LINE送信に失敗しました" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const body = await request.json();
+    const lineUserId: string | undefined = body?.lineUserId;
+    const mode: "delete" | "block" | "unblock" = body?.mode || "delete";
+    const displayName: string | undefined = body?.displayName;
+
+    if (!lineUserId) {
+      return NextResponse.json(
+        { success: false, error: "lineUserId が必要です" },
+        { status: 400 }
+      );
+    }
+
+    const admin = createAdminClient();
+
+    if (mode === "unblock") {
+      const { error } = await admin
+        .from("line_messages")
+        .delete()
+        .eq("line_user_id", lineUserId)
+        .eq("message_type", "blocked");
+      if (error) throw error;
+      return NextResponse.json({ success: true, mode: "unblock" });
+    }
+
+    // 該当ユーザーのトーク履歴をすべて削除
+    const { error: delErr } = await admin
+      .from("line_messages")
+      .delete()
+      .eq("line_user_id", lineUserId);
+    if (delErr) throw delErr;
+
+    // ブロック指定時は再受信・通知遮断用のブロックマーカーを1件登録
+    if (mode === "block") {
+      const { error: blockErr } = await admin.from("line_messages").insert({
+        line_user_id: lineUserId,
+        customer_id: null,
+        direction: "outgoing",
+        message_type: "blocked",
+        content: "[ブロック済み]",
+        sender_name: displayName || "ブロック済みユーザー",
+        is_read: true,
+      });
+      if (blockErr) throw blockErr;
+    }
+
+    return NextResponse.json({ success: true, mode });
+  } catch (error: any) {
+    console.error("[API /api/line/messages DELETE] Error:", error);
+    return NextResponse.json(
+      { success: false, error: error?.message || "削除に失敗しました" },
       { status: 500 }
     );
   }
