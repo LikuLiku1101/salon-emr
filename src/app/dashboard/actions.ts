@@ -238,3 +238,71 @@ export async function markInvoicePaid(invoiceId: string) {
   revalidatePath("/my-payroll");
   return { success: true };
 }
+
+export async function saveMonthlyAdExpense(year: number, month: number, amount: number) {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return { success: false, error: "ログインが必要です" };
+  }
+
+  const safeAmount = Math.max(0, Math.floor(Number(amount) || 0));
+  const mm = String(month).padStart(2, "0");
+  const firstDay = `${year}-${mm}-01`;
+  const lastDayNum = new Date(year, month, 0).getDate();
+  const lastDay = `${year}-${mm}-${String(lastDayNum).padStart(2, "0")}`;
+
+  const { data: existingRows, error: fetchErr } = await supabase
+    .from("expenses")
+    .select("id")
+    .eq("category", "広告費")
+    .gte("expense_date", firstDay)
+    .lte("expense_date", lastDay)
+    .order("created_at", { ascending: true });
+
+  if (fetchErr) {
+    console.error("saveMonthlyAdExpense fetch error:", fetchErr);
+    return { success: false, error: "広告費の取得に失敗しました" };
+  }
+
+  if (existingRows && existingRows.length > 0) {
+    const primaryId = existingRows[0].id;
+    const { error: updateErr } = await supabase
+      .from("expenses")
+      .update({
+        amount: safeAmount,
+        expense_date: firstDay,
+        notes: `${year}年${month}月 広告費`,
+      })
+      .eq("id", primaryId);
+
+    if (updateErr) {
+      console.error("saveMonthlyAdExpense update error:", updateErr);
+      return { success: false, error: "広告費の更新に失敗しました" };
+    }
+
+    // 万一重複レコードがあれば整理
+    if (existingRows.length > 1) {
+      const extraIds = existingRows.slice(1).map((r) => r.id);
+      await supabase.from("expenses").delete().in("id", extraIds);
+    }
+  } else {
+    const { error: insertErr } = await supabase.from("expenses").insert({
+      expense_date: firstDay,
+      category: "広告費",
+      amount: safeAmount,
+      notes: `${year}年${month}月 広告費`,
+    });
+
+    if (insertErr) {
+      console.error("saveMonthlyAdExpense insert error:", insertErr);
+      return { success: false, error: "広告費の保存に失敗しました" };
+    }
+  }
+
+  revalidatePath("/dashboard");
+  return { success: true, amount: safeAmount };
+}

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { SyncButton } from "./sync-button";
 import { MonthSelector } from "./month-selector";
 import { StaffReportCard } from "./staff-report-card";
+import { StoreProfitCard } from "./store-profit-card";
 import {
   MonthlyTreatmentsAccordion,
   type MonthlyTreatmentRow,
@@ -85,12 +86,13 @@ export default async function DashboardPage({
   const lastDayNum = new Date(currentYear, currentMonth, 0).getDate();
   const lastDay = `${currentYear}-${mm}-${String(lastDayNum).padStart(2, '0')}`;
 
-  // 1. 今月の全カルテ・全契約情報・スタッフ一覧・当月の請求書ステータスを並列取得
+  // 1. 今月の全カルテ・全契約情報・スタッフ一覧・当月の請求書ステータス・当月の広告費を並列取得
   const [
     { data: allTreatments },
     { data: allContracts },
     { data: staffRows },
     { data: monthInvoices },
+    { data: monthAdExpenses },
   ] = await Promise.all([
     supabase
       .from("treatments")
@@ -110,7 +112,18 @@ export default async function DashboardPage({
       .select("id, staff_id, staff_name, invoice_number, status, adjustment_amount, adjustment_memo, grand_total, staff_comment, pdf_url, image_url, requested_at, approved_at, paid_at")
       .eq("year", currentYear)
       .eq("month", currentMonth),
+    supabase
+      .from("expenses")
+      .select("id, amount")
+      .eq("category", "広告費")
+      .gte("expense_date", firstDay)
+      .lte("expense_date", lastDay),
   ]);
+
+  const monthlyAdExpense = (monthAdExpenses || []).reduce(
+    (sum: number, row: any) => sum + (Number(row.amount) || 0),
+    0
+  );
 
   const staffLineIdByName: Record<string, string | null> = {};
   const staffIdByName: Record<string, string> = {};
@@ -345,8 +358,6 @@ export default async function DashboardPage({
     .sort((a, b) => b.sales - a.sales);
 
   const displayGrossProfit = displayTotalSales - displayTotalPayroll - displayTotalTransport;
-  const displayOperatingProfit = displayGrossProfit - FIXED_COSTS.rent - FIXED_COSTS.machine;
-  const displayProfitMargin = displayTotalSales > 0 ? (displayOperatingProfit / displayTotalSales) * 100 : 0;
 
   // 経営分析・収支レポート用の月間施術リストと客単価を算出
   const displayTreatmentRows: MonthlyTreatmentRow[] = (allTreatments || [])
@@ -599,68 +610,20 @@ export default async function DashboardPage({
             {/* 利益計算テーブル */}
             <div className="space-y-4">
               <h4 className="text-sm font-bold text-gray-400 border-b pb-2">店舗利益計算</h4>
-              <div className="bg-slate-900 text-white rounded-xl p-5 sm:p-6 space-y-4 shadow-lg shadow-slate-900/10">
-                <div className="space-y-1.5">
-                  <div className="flex justify-between items-center">
-                    <span className="text-gray-300 font-bold">
-                      {isCashBasis ? "総実入金（キャッシュ）" : "総売上"}
-                    </span>
-                    <span className="font-bold text-lg tabular-nums">¥{displayTotalSales.toLocaleString()}</span>
-                  </div>
-                  <div className="flex justify-between items-center text-xs text-slate-300">
-                    <span>施術件数 / 客単価</span>
-                    <span className="font-bold tabular-nums">
-                      {displayVisitCount}件 ／{" "}
-                      <span className={isCashBasis ? "text-emerald-300 text-sm font-black" : "text-purple-300 text-sm font-black"}>
-                        ¥{displayAverageSpend.toLocaleString()}
-                      </span>
-                    </span>
-                  </div>
-                </div>
-                
-                <div className="pt-2 border-t border-slate-700 space-y-2">
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="text-red-300">給与合計</span>
-                    <span>- ¥{displayTotalPayroll.toLocaleString()}</span>
-                  </div>
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="text-red-300">交通費合計</span>
-                    <span>- ¥{displayTotalTransport.toLocaleString()}</span>
-                  </div>
-                  <div className="flex justify-between items-center font-bold text-green-400 pt-3 border-t border-slate-700/50 mt-2">
-                    <span>店粗利</span>
-                    <span className="text-lg">¥{displayGrossProfit.toLocaleString()}</span>
-                  </div>
-                </div>
-
-                <div className="pt-3 border-t border-slate-700 space-y-2">
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="text-red-300">家賃</span>
-                    <span>- ¥{FIXED_COSTS.rent.toLocaleString()}</span>
-                  </div>
-                  <div className="flex justify-between items-center text-sm">
-                    <span className="text-red-300">マシンリース</span>
-                    <span>- ¥{FIXED_COSTS.machine.toLocaleString()}</span>
-                  </div>
-                </div>
-
-                <div className="pt-4 border-t border-slate-600">
-                  <div className="flex justify-between items-end">
-                    <div>
-                      <div className="text-xs text-gray-400 mb-1 font-bold">最終営業利益</div>
-                      <div className={`text-3xl font-black tracking-tighter ${displayOperatingProfit < 0 ? 'text-red-400' : 'text-white'}`}>
-                        ¥{displayOperatingProfit.toLocaleString()}
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <div className="text-xs text-gray-400 mb-1 font-bold">利益率</div>
-                      <div className={`text-xl font-bold ${displayProfitMargin < 0 ? 'text-red-400' : 'text-white'}`}>
-                        {displayProfitMargin.toFixed(1)}%
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              <StoreProfitCard
+                year={currentYear}
+                month={currentMonth}
+                isCashBasis={isCashBasis}
+                totalSales={displayTotalSales}
+                visitCount={displayVisitCount}
+                averageSpend={displayAverageSpend}
+                totalPayroll={displayTotalPayroll}
+                totalTransport={displayTotalTransport}
+                grossProfit={displayGrossProfit}
+                rentCost={FIXED_COSTS.rent}
+                machineCost={FIXED_COSTS.machine}
+                initialAdExpense={monthlyAdExpense}
+              />
             </div>
           </div>
 
