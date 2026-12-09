@@ -1,10 +1,14 @@
 import { createClient } from "@/utils/supabase/server";
-import { ArrowLeft, TrendingUp, CalendarCheck, DollarSign, Wallet } from "lucide-react";
+import { ArrowLeft, TrendingUp, CalendarCheck, DollarSign, Wallet, Swords } from "lucide-react";
 import Link from "next/link";
 import { SyncButton } from "./sync-button";
 import { MonthSelector } from "./month-selector";
 import { StaffReportCard } from "./staff-report-card";
 import { StoreProfitCard } from "./store-profit-card";
+import {
+  VsComparisonPanel,
+  type MonthlySummaryMetrics,
+} from "./vs-comparison-panel";
 import {
   MonthlyTreatmentsAccordion,
   type MonthlyTreatmentRow,
@@ -79,6 +83,15 @@ export default async function DashboardPage({
 
   const currentYear = resolvedParams.year ? parseInt(resolvedParams.year as string) : nowJst.getFullYear();
   const currentMonth = resolvedParams.month ? parseInt(resolvedParams.month as string) : nowJst.getMonth() + 1;
+  const isVsMode = resolvedParams.vs === '1';
+
+  // 先月の年月を計算
+  const prevYear = currentMonth === 1 ? currentYear - 1 : currentYear;
+  const prevMonth = currentMonth === 1 ? 12 : currentMonth - 1;
+  const prevMm = String(prevMonth).padStart(2, '0');
+  const prevFirstDay = `${prevYear}-${prevMm}-01`;
+  const prevLastDayNum = new Date(prevYear, prevMonth, 0).getDate();
+  const prevLastDay = `${prevYear}-${prevMm}-${String(prevLastDayNum).padStart(2, '0')}`;
   
   // yyyy-mm-dd 形式で初日と末日を計算（タイムゾーンの影響を避けるため手動でパディング）
   const mm = String(currentMonth).padStart(2, '0');
@@ -86,13 +99,15 @@ export default async function DashboardPage({
   const lastDayNum = new Date(currentYear, currentMonth, 0).getDate();
   const lastDay = `${currentYear}-${mm}-${String(lastDayNum).padStart(2, '0')}`;
 
-  // 1. 今月の全カルテ・全契約情報・スタッフ一覧・当月の請求書ステータス・当月の広告費を並列取得
+  // 1. 今月の全カルテ・全契約情報・スタッフ一覧・当月の請求書ステータス・当月の広告費（＋VSモード時は先月データ）を並列取得
   const [
     { data: allTreatments },
     { data: allContracts },
     { data: staffRows },
     { data: monthInvoices },
     { data: monthAdExpenses },
+    prevTreatmentsRes,
+    prevAdExpensesRes,
   ] = await Promise.all([
     supabase
       .from("treatments")
@@ -118,9 +133,29 @@ export default async function DashboardPage({
       .eq("category", "広告費")
       .gte("expense_date", firstDay)
       .lte("expense_date", lastDay),
+    isVsMode
+      ? supabase
+          .from("treatments")
+          .select("id, customer_id, contract_id, visit_count, payment_amount, payment_status, payment_method, status, cancellation_fee, visit_date, reserved_content, staff(id, name), customers(name, gender), contracts(total_amount, installments, course_name), treatment_details(body_part)")
+          .gte("visit_date", prevFirstDay)
+          .lte("visit_date", prevLastDay)
+          .order("visit_date", { ascending: true })
+      : Promise.resolve({ data: null as any[] | null }),
+    isVsMode
+      ? supabase
+          .from("expenses")
+          .select("id, amount")
+          .eq("category", "広告費")
+          .gte("expense_date", prevFirstDay)
+          .lte("expense_date", prevLastDay)
+      : Promise.resolve({ data: null as any[] | null }),
   ]);
 
   const monthlyAdExpense = (monthAdExpenses || []).reduce(
+    (sum: number, row: any) => sum + (Number(row.amount) || 0),
+    0
+  );
+  const prevMonthlyAdExpense = (prevAdExpensesRes?.data || []).reduce(
     (sum: number, row: any) => sum + (Number(row.amount) || 0),
     0
   );
@@ -441,8 +476,191 @@ export default async function DashboardPage({
   const displayAverageSpend =
     displayVisitCount > 0 ? Math.round(displayTotalSales / displayVisitCount) : 0;
 
-  const buildUrl = (tab: 'actual' | 'projected', basis: 'accrual' | 'cash') =>
-    `?year=${currentYear}&month=${currentMonth}&tab=${tab}${basis === 'cash' ? '&basis=cash' : ''}`;
+  // VSモード用：当月・先月のサマリー指標を構築
+  const currentOperatingProfit =
+    displayGrossProfit - FIXED_COSTS.rent - FIXED_COSTS.machine - monthlyAdExpense;
+  const currentProfitMargin =
+    displayTotalSales > 0 ? (currentOperatingProfit / displayTotalSales) * 100 : 0;
+
+  const currentVsMetrics: MonthlySummaryMetrics = {
+    year: currentYear,
+    month: currentMonth,
+    totalSales: displayTotalSales,
+    visitCount: displayVisitCount,
+    averageSpend: displayAverageSpend,
+    totalPayroll: displayTotalPayroll,
+    totalTransport: displayTotalTransport,
+    grossProfit: displayGrossProfit,
+    rentCost: FIXED_COSTS.rent,
+    machineCost: FIXED_COSTS.machine,
+    adExpense: monthlyAdExpense,
+    operatingProfit: currentOperatingProfit,
+    profitMargin: currentProfitMargin,
+    staffBreakdown: displayStaffDetails.map((s) => ({
+      name: s.name,
+      sales: s.sales,
+      days: s.days,
+    })),
+  };
+
+  let previousVsMetrics: MonthlySummaryMetrics | null = null;
+  if (isVsMode) {
+    const prevTreatments = prevTreatmentsRes?.data || [];
+    const pStaffSales: Record<string, number> = {};
+    const pStaffDays: Record<string, Set<string>> = {};
+    let pActualSales = 0;
+    let pActualCashSales = 0;
+    let pProjectedSales = 0;
+    let pProjectedCashSales = 0;
+    let pActualVisitCount = 0;
+    let pProjectedVisitCount = 0;
+    const pProjStaffSales: Record<string, number> = {};
+    const pProjStaffDays: Record<string, Set<string>> = {};
+
+    for (const t of prevTreatments as any[]) {
+      const linkedContract = Array.isArray(t.contracts) ? t.contracts[0] : t.contracts;
+      const activeContract = linkedContract || latestContractByCustomer[t.customer_id];
+      const contractTotal = activeContract?.total_amount || 0;
+      const contractInstallments = activeContract?.installments || 1;
+      const hasMulti = contractTotal > 0 && contractInstallments > 1;
+      const isCancelled = t.status === "キャンセル";
+      const isPastOrToday = !!t.visit_date && t.visit_date <= today;
+      const hasRecord = Array.isArray(t.treatment_details) && t.treatment_details.length > 0;
+      const hasPay = !!t.payment_status || (t.payment_amount != null && t.payment_amount > 0);
+      const isActual = isCancelled
+        ? (t.cancellation_fee || 0) > 0
+        : isPastOrToday && (hasPay || hasRecord);
+
+      const staffName = Array.isArray(t.staff)
+        ? t.staff[0]?.name
+        : t.staff?.name || "担当不明";
+      const gender = Array.isArray(t.customers)
+        ? t.customers[0]?.gender
+        : t.customers?.gender;
+
+      if (!pStaffSales[staffName]) {
+        pStaffSales[staffName] = 0;
+        pStaffDays[staffName] = new Set();
+        pProjStaffSales[staffName] = 0;
+        pProjStaffDays[staffName] = new Set();
+      }
+
+      if (isActual) {
+        let amt = 0;
+        let cashAmt = 0;
+        if (isCancelled) {
+          amt = t.cancellation_fee || 0;
+          cashAmt = amt;
+        } else {
+          pActualVisitCount += 1;
+          pProjectedVisitCount += 1;
+          if (hasMulti && (t.payment_status || "").includes("一括")) {
+            amt = Math.floor(contractTotal / contractInstallments);
+          } else {
+            amt = t.payment_amount || 0;
+          }
+          if (t.payment_status === "本日一括支払い") {
+            cashAmt = t.payment_amount || contractTotal || 0;
+          } else if (t.payment_status === "一括支払い済み") {
+            cashAmt = 0;
+          } else {
+            cashAmt = t.payment_amount || 0;
+          }
+        }
+        pActualSales += amt;
+        pActualCashSales += cashAmt;
+        pProjectedSales += amt;
+        pProjectedCashSales += cashAmt;
+        pStaffSales[staffName] += amt;
+        pProjStaffSales[staffName] += amt;
+        if (!isCancelled && t.visit_date) {
+          pStaffDays[staffName].add(t.visit_date);
+          pProjStaffDays[staffName].add(t.visit_date);
+        }
+      } else if (!isCancelled && t.visit_date && t.visit_date >= today) {
+        pProjectedVisitCount += 1;
+        let projAmt = 0;
+        if (hasMulti) {
+          projAmt = Math.floor(contractTotal / contractInstallments);
+        } else if (t.payment_amount && t.payment_amount > 0) {
+          projAmt = t.payment_amount;
+        } else {
+          projAmt = calculateEstimatedPrice(t.reserved_content, gender);
+        }
+        let projCash = 0;
+        if (
+          t.payment_status === "一括支払い済み" ||
+          (hasMulti && t.payment_status !== "本日一括支払い")
+        ) {
+          projCash = 0;
+        } else if (t.payment_amount && t.payment_amount > 0) {
+          projCash = t.payment_amount;
+        } else {
+          projCash = calculateEstimatedPrice(t.reserved_content, gender);
+        }
+        pProjectedSales += projAmt;
+        pProjectedCashSales += projCash;
+        pProjStaffSales[staffName] += projAmt;
+        pProjStaffDays[staffName].add(t.visit_date);
+      }
+    }
+
+    const pTotalSales =
+      activeTab === "projected"
+        ? isCashBasis
+          ? pProjectedCashSales
+          : pProjectedSales
+        : isCashBasis
+        ? pActualCashSales
+        : pActualSales;
+    const pVisitCount =
+      activeTab === "projected" ? pProjectedVisitCount : pActualVisitCount;
+    const pAvgSpend = pVisitCount > 0 ? Math.round(pTotalSales / pVisitCount) : 0;
+    const pUseStaffSales = activeTab === "projected" ? pProjStaffSales : pStaffSales;
+    const pUseStaffDays = activeTab === "projected" ? pProjStaffDays : pStaffDays;
+
+    let pPayroll = 0;
+    let pTransport = 0;
+    const pStaffBreakdown = Object.keys(pUseStaffSales)
+      .filter((n) => n !== "担当不明" && !n.includes("守屋"))
+      .map((name) => {
+        const sales = pUseStaffSales[name] || 0;
+        const days = pUseStaffDays[name]?.size || 0;
+        const cfg = STAFF_CONFIG[name] || { commissionRate: 0, transportFee: 0 };
+        pPayroll += Math.floor(sales * cfg.commissionRate);
+        pTransport += days * cfg.transportFee;
+        return { name, sales, days };
+      })
+      .sort((a, b) => b.sales - a.sales);
+
+    const pGross = pTotalSales - pPayroll - pTransport;
+    const pOperating = pGross - FIXED_COSTS.rent - FIXED_COSTS.machine - prevMonthlyAdExpense;
+    const pMargin = pTotalSales > 0 ? (pOperating / pTotalSales) * 100 : 0;
+
+    previousVsMetrics = {
+      year: prevYear,
+      month: prevMonth,
+      totalSales: pTotalSales,
+      visitCount: pVisitCount,
+      averageSpend: pAvgSpend,
+      totalPayroll: pPayroll,
+      totalTransport: pTransport,
+      grossProfit: pGross,
+      rentCost: FIXED_COSTS.rent,
+      machineCost: FIXED_COSTS.machine,
+      adExpense: prevMonthlyAdExpense,
+      operatingProfit: pOperating,
+      profitMargin: pMargin,
+      staffBreakdown: pStaffBreakdown,
+    };
+  }
+
+  const buildUrl = (
+    tab: 'actual' | 'projected',
+    basis: 'accrual' | 'cash',
+    vs: boolean = isVsMode
+  ) =>
+    `?year=${currentYear}&month=${currentMonth}&tab=${tab}${basis === 'cash' ? '&basis=cash' : ''}${vs ? '&vs=1' : ''}`;
 
   return (
     <div className="min-h-screen bg-slate-50 p-4 sm:p-6">
@@ -463,9 +681,9 @@ export default async function DashboardPage({
           <SyncButton />
         </header>
         
-        {/* 売上計上モード切替バー（通常：コース分割 vs 実入金：キャッシュ） */}
-        <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-gray-200 rounded-xl px-3.5 py-2.5 shadow-2xs">
-          <div className="flex items-center gap-2">
+        {/* 売上計上モード切替バー（通常：コース分割 vs 実入金：キャッシュ）＋ 先月VS比較ボタン */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 bg-white border border-gray-200 rounded-xl px-3.5 py-2.5 shadow-2xs">
+          <div className="flex flex-wrap items-center gap-2">
             <Wallet className={`w-4 h-4 shrink-0 ${isCashBasis ? 'text-emerald-600' : 'text-gray-400'}`} />
             <div className="flex bg-gray-100 p-0.5 rounded-lg">
               <Link
@@ -489,13 +707,36 @@ export default async function DashboardPage({
                 実入金（キャッシュ）
               </Link>
             </div>
+            <span className="hidden md:inline text-[11px] font-bold text-gray-500 ml-1">
+              {isCashBasis
+                ? "※本日一括は総額計上・2回目以降は¥0"
+                : "※一括コースは1回あたり単価で按分計上"}
+            </span>
           </div>
-          <p className="text-[11px] font-bold text-gray-500">
-            {isCashBasis
-              ? "※本日一括は契約総額を計上・2回目以降のコース消化は¥0（スタッフ給与は実支払額）"
-              : "※一括コースは1回あたり単価（契約総額÷回数）で按分計上しています"}
-          </p>
+
+          <Link
+            href={buildUrl(activeTab, activeBasis, !isVsMode)}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-black transition-all active:scale-95 shadow-2xs ${
+              isVsMode
+                ? 'bg-slate-900 text-amber-300 border border-slate-900 hover:bg-slate-800'
+                : 'bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100'
+            }`}
+          >
+            <Swords className="w-3.5 h-3.5" />
+            {isVsMode ? `VSモード ON（${currentMonth}月 vs ${prevMonth}月）` : `先月（${prevMonth}月）とVS比較`}
+          </Link>
         </div>
+
+        {/* VSモード比較パネル */}
+        {isVsMode && previousVsMetrics && (
+          <VsComparisonPanel
+            current={currentVsMetrics}
+            previous={previousVsMetrics}
+            isCashBasis={isCashBasis}
+            activeTab={activeTab}
+            closeHref={buildUrl(activeTab, activeBasis, false)}
+          />
+        )}
 
         {/* KPIカード群（コンパクト表示） */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
