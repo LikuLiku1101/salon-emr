@@ -47,7 +47,10 @@ export async function GET(request: Request) {
             : `\n\n次回のご来店も心よりお待ちしております。`;
 
         const message = `${baseMessage}${closingMessage}`;
-        await sendLineMessage(customer.line_user_id, message);
+        await sendLineMessage(customer.line_user_id, message, false, {
+          customerId: t.customer_id,
+          senderName: "初回お礼",
+        });
         await supabase.from('treatments').update({ evening_notified: true }).eq('id', t.id);
         results.push({ customer: customer.name, type: 'evening', status: 'success' });
       }
@@ -81,7 +84,10 @@ export async function GET(request: Request) {
 
         if (count === 0) {
           const message = `${customer.name}さま\nお世話になります。SHINEです😊\n施術後のトラブルなどございませんでしたでしょうか？\n\n前回の脱毛から概ね2週間が経ちますので、そろそろ次回のご予約はいかがかなと思いご連絡させていただきました✨\n${customer.name}さまからのご連絡心よりお待ちしております😊`;
-          await sendLineMessage(customer.line_user_id, message);
+          await sendLineMessage(customer.line_user_id, message, false, {
+            customerId: t.customer_id,
+            senderName: "14日後フォロー",
+          });
           results.push({ customer: customer.name, type: 'followup', status: 'success' });
         }
         await supabase.from('treatments').update({ followup_notified: true }).eq('id', t.id);
@@ -97,7 +103,7 @@ export async function GET(request: Request) {
 
     const { data: reminderTreatments } = await supabase
       .from('treatments')
-      .select('id, visit_date, visit_time, reserved_content, customers ( name, line_user_id )')
+      .select('id, customer_id, visit_date, visit_time, reserved_content, customers ( name, line_user_id )')
       .eq('visit_date', tomorrowStr)
       .eq('reminder_notified', false)
       .neq('status', 'キャンセル');
@@ -108,7 +114,10 @@ export async function GET(request: Request) {
         const dateStr = format(new Date(t.visit_date), "M月d日");
         const timeStr = t.visit_time ? t.visit_time.substring(0, 5) : "--:--";
         const message = `${customer.name}様こんばんは😊\n脱毛サロンSHINEです。\n明日のご予約の確認を送らせていただきます☺︎ご返信不要です🌿\n\n日時：${dateStr} ${timeStr}～\n内容：${t.reserved_content || "施術内容未定"}\n部屋番号は【101】となります。お間違いの無いようにお気を付けください。\n\nお気をつけてお越しくださいませ😊`;
-        await sendLineMessage(customer.line_user_id, message);
+        await sendLineMessage(customer.line_user_id, message, false, {
+          customerId: t.customer_id,
+          senderName: "前日リマインド",
+        });
         await supabase.from('treatments').update({ reminder_notified: true }).eq('id', t.id);
         results.push({ customer: customer.name, type: 'reminder', status: 'success' });
       }

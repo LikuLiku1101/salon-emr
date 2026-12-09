@@ -235,7 +235,10 @@ export async function saveTreatmentDetails(
           const nextTimeStr = next_reservation_time ? next_reservation_time.substring(0, 5).replace(":", "時") + "分スタート" : "時間未定";
 
           const nextMessage = `${customer.name}様、本日はご来店ありがとうございました！✨\n\n次回のご予約を以下の通り承っております：\n日時：${nextDateStr} ${nextTimeStr}\n\nまたのお越しを心よりお待ちしております。`;
-          await sendLineMessage(customer.line_user_id, nextMessage);
+          await sendLineMessage(customer.line_user_id, nextMessage, false, {
+            customerId: current.customer_id,
+            senderName: "次回予約確定",
+          });
           
           // 次回予約に対しても通知済みフラグを付与
           await supabase.from("treatments").update({ line_notified: true }).eq("id", nextTreatment.id);

@@ -167,7 +167,10 @@ export async function POST(request: Request) {
       try {
         const { sendLineMessage, sendAdminNotification } = await import("@/lib/line");
         const welcomeMsg = `${target.name}様\nありがとうございます。LINE連携が完了いたしました😊\n今後は予約の確認やリマインドをこちらからお届けいたします。`;
-        await sendLineMessage(line_user_id, welcomeMsg);
+        await sendLineMessage(line_user_id, welcomeMsg, false, {
+          customerId: target.id,
+          senderName: "LINE連携完了",
+        });
         await sendAdminNotification(
           `【お客様がLINE連携を完了しました】\n対象：${target.name}様（専用QRより紐付け）`,
           `/customers/${target.id}`
@@ -265,7 +268,10 @@ export async function POST(request: Request) {
       try {
         const { sendLineMessage, sendAdminNotification } = await import("@/lib/line");
         const welcomeMsg = `${displayName}様\nありがとうございます。LINE連携が完了いたしました😊`;
-        await sendLineMessage(line_user_id, welcomeMsg);
+        await sendLineMessage(line_user_id, welcomeMsg, false, {
+          customerId: existing.id,
+          senderName: "LINE連携完了",
+        });
         const nameNote =
           normalizeName(existing.name) !== inputNormName
             ? `\n（※お客様入力名：${name}）`
@@ -316,7 +322,10 @@ export async function POST(request: Request) {
       try {
         const { sendLineMessage, sendAdminNotification } = await import("@/lib/line");
         const welcomeMsg = `${name}様\nありがとうございます。LINE連携が完了いたしました😊`;
-        await sendLineMessage(line_user_id, welcomeMsg);
+        await sendLineMessage(line_user_id, welcomeMsg, false, {
+          customerId: newData.id,
+          senderName: "LINE連携完了",
+        });
         await sendAdminNotification(
           `【新規顧客が自分でLINE連携・登録しました】\nお名前：${name}様 (${gender || "未選択"})\n電話番号：${phone}`,
           `/customers/${newData.id}`

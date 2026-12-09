@@ -111,7 +111,10 @@ export async function createReservation(formData: FormData) {
         message = `【ご予約確定のご連絡】\n${customer.name}様、ご予約を承りました！✨\n\n日時：${dateStr} ${timeStr}スタート\n内容：${reserved_content || "未定"}\n\n当日お会いできるのを楽しみにしております。`;
       }
 
-      await sendLineMessage(customer.line_user_id, message);
+      await sendLineMessage(customer.line_user_id, message, false, {
+        customerId: customer_id,
+        senderName: "予約確定",
+      });
       
       // 送信済みフラグを更新
       await supabase.from("treatments").update({ line_notified: true }).eq("id", treatment.id);
