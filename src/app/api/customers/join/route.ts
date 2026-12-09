@@ -166,7 +166,7 @@ export async function POST(request: Request) {
 
       try {
         const { sendLineMessage, sendAdminNotification } = await import("@/lib/line");
-        const welcomeMsg = `${target.name}様\nありがとうございます。LINE連携が完了いたしました😊\n今後は予約の確認やリマインドをこちらからお届けいたします。`;
+        const welcomeMsg = `${target.name}様\nありがとうございます。LINE連携が完了いたしました😊`;
         await sendLineMessage(line_user_id, welcomeMsg, false, {
           customerId: target.id,
           senderName: "LINE連携完了",
