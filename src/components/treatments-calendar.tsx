@@ -128,13 +128,27 @@ export default function TreatmentsCalendar({ treatments }: { treatments: any[] }
     });
   }, [events, filterType]);
 
-  // 表示中の年月の予約リスト（日時順）
-  const currentMonthEvents = useMemo(() => {
+  // 表示中の年月の予約リスト（これからの予約を上に、消化済み・過去・キャンセルを最下部へ）
+  const { upcomingMonthEvents, doneMonthEvents, currentMonthEvents } = useMemo(() => {
     const year = date.getFullYear();
     const month = date.getMonth();
-    return filteredEvents
+    const all = filteredEvents
       .filter((e) => e.start.getFullYear() === year && e.start.getMonth() === month)
       .sort((a, b) => a.start.getTime() - b.start.getTime());
+
+    const isDone = (e: any) =>
+      e.resource?.status === "キャンセル" ||
+      Boolean(e.resource?.isCompleted) ||
+      Boolean(e.resource?.isPast);
+
+    const upcoming = all.filter((e) => !isDone(e));
+    const done = all.filter((e) => isDone(e));
+
+    return {
+      upcomingMonthEvents: upcoming,
+      doneMonthEvents: done,
+      currentMonthEvents: [...upcoming, ...done],
+    };
   }, [filteredEvents, date]);
 
   // カレンダーのイベントをクリックしたときの処理
@@ -513,95 +527,110 @@ export default function TreatmentsCalendar({ treatments }: { treatments: any[] }
               <p className="text-xs font-bold">この月の予約はありません</p>
             </div>
           ) : (
-            currentMonthEvents.map((event) => {
-              const t = event.resource;
-              const staffId = t.staff?.id || "default";
-              const isCancelled = t.status === "キャンセル";
-              const isToday = t.isToday;
-              const isCompleted = t.isCompleted;
+            (() => {
+              const renderEventRow = (event: any) => {
+                const t = event.resource;
+                const staffId = t.staff?.id || "default";
+                const isCancelled = t.status === "キャンセル";
+                const isToday = t.isToday;
+                const isCompleted = t.isCompleted;
 
-              let dotColor = "bg-purple-500";
-              if (isCancelled) dotColor = "bg-red-500";
-              else if (staffId === "280b61fe-3b23-44ab-91d0-08916f07c88f") dotColor = "bg-sky-500";
-              else if (staffId === "377e02bb-7aea-4eb7-9328-ee9d57ec85e1") dotColor = "bg-green-500";
+                let dotColor = "bg-purple-500";
+                if (isCancelled) dotColor = "bg-red-500";
+                else if (staffId === "280b61fe-3b23-44ab-91d0-08916f07c88f") dotColor = "bg-sky-500";
+                else if (staffId === "377e02bb-7aea-4eb7-9328-ee9d57ec85e1") dotColor = "bg-green-500";
 
-              const dayOfWeek = event.start.getDay();
-              const isHoliday = !!JapaneseHolidays.isHoliday(event.start);
-              const dateColor = isHoliday || dayOfWeek === 0
-                ? "text-red-500"
-                : dayOfWeek === 6
-                  ? "text-blue-500"
-                  : "text-gray-700";
+                const dayOfWeek = event.start.getDay();
+                const isHoliday = !!JapaneseHolidays.isHoliday(event.start);
+                const dateColor = isHoliday || dayOfWeek === 0
+                  ? "text-red-500"
+                  : dayOfWeek === 6
+                    ? "text-blue-500"
+                    : "text-gray-700";
+
+                return (
+                  <div
+                    key={event.id}
+                    onClick={() => handleSelectEvent(event)}
+                    className={cn(
+                      "flex items-center justify-between px-3.5 py-2.5 transition-colors cursor-pointer",
+                      isCancelled
+                        ? "opacity-30 bg-red-50/20 hover:opacity-50"
+                        : isToday && !isCompleted
+                          ? "bg-[var(--salon-purple)]/[0.08] border-l-4 border-l-[var(--salon-purple)] pl-2.5 shadow-sm hover:bg-[var(--salon-purple)]/[0.12]"
+                          : isToday && isCompleted
+                            ? "bg-[var(--salon-purple)]/[0.03] border-l-4 border-l-[var(--salon-purple)]/40 pl-2.5 opacity-45 hover:opacity-70"
+                            : isCompleted || t.isPast
+                              ? "opacity-30 bg-gray-50/40 hover:opacity-60"
+                              : "hover:bg-gray-50"
+                    )}
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      {/* 日時 */}
+                      <div className="flex items-baseline gap-1.5 shrink-0 w-[108px]">
+                        <span className={cn("text-xs font-black", isToday && !isCompleted ? "text-[var(--salon-purple)]" : dateColor)}>
+                          {format(event.start, "M/d(E)", { locale: ja })}
+                        </span>
+                        <span className={cn("text-xs font-bold font-mono", isToday && !isCompleted ? "text-[var(--salon-purple)] font-black" : "text-gray-500")}>
+                          {t.visit_time ? t.visit_time.substring(0, 5) : "--:--"}
+                        </span>
+                      </div>
+
+                      {/* スタッフ色ドット + お客様名 */}
+                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <span className={cn("w-2 h-2 rounded-full shrink-0", dotColor)} />
+                        <span className={cn(
+                          "text-xs font-black truncate",
+                          t.isUnfinished
+                            ? "text-orange-600"
+                            : isToday && !isCompleted
+                              ? "text-[var(--salon-purple)] text-[13px]"
+                              : "text-gray-800",
+                          isCancelled ? "line-through text-gray-400" : ""
+                        )}>
+                          {t.customers?.name || "未登録"} 様
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* ステータスバッジ（今日・未入力・キャンセル時） */}
+                    {isToday && !isCancelled && !isCompleted && (
+                      <span className="text-[10px] font-black text-white bg-[var(--salon-purple)] px-2 py-0.5 rounded-full shrink-0 ml-1 shadow-sm">
+                        本日
+                      </span>
+                    )}
+                    {isToday && !isCancelled && isCompleted && (
+                      <span className="text-[10px] font-bold text-gray-500 bg-gray-200 px-1.5 py-0.5 rounded shrink-0 ml-1">
+                        本日済
+                      </span>
+                    )}
+                    {t.isUnfinished && (
+                      <span className="text-[10px] font-bold text-orange-600 bg-orange-50 border border-orange-200 px-1.5 py-0.5 rounded shrink-0 ml-1">
+                        未入力
+                      </span>
+                    )}
+                    {isCancelled && (
+                      <span className="text-[10px] font-bold text-red-600 bg-red-50 px-1.5 py-0.5 rounded shrink-0 ml-1">
+                        キャン
+                      </span>
+                    )}
+                  </div>
+                );
+              };
 
               return (
-                <div
-                  key={event.id}
-                  onClick={() => handleSelectEvent(event)}
-                  className={cn(
-                    "flex items-center justify-between px-3.5 py-2.5 transition-colors cursor-pointer",
-                    isCancelled
-                      ? "opacity-30 bg-red-50/20 hover:opacity-50"
-                      : isToday && !isCompleted
-                        ? "bg-[var(--salon-purple)]/[0.08] border-l-4 border-l-[var(--salon-purple)] pl-2.5 shadow-sm hover:bg-[var(--salon-purple)]/[0.12]"
-                        : isToday && isCompleted
-                          ? "bg-[var(--salon-purple)]/[0.03] border-l-4 border-l-[var(--salon-purple)]/40 pl-2.5 opacity-45 hover:opacity-70"
-                          : isCompleted || t.isPast
-                            ? "opacity-30 bg-gray-50/40 hover:opacity-60"
-                            : "hover:bg-gray-50"
-                  )}
-                >
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
-                    {/* 日時 */}
-                    <div className="flex items-baseline gap-1.5 shrink-0 w-[108px]">
-                      <span className={cn("text-xs font-black", isToday && !isCompleted ? "text-[var(--salon-purple)]" : dateColor)}>
-                        {format(event.start, "M/d(E)", { locale: ja })}
-                      </span>
-                      <span className={cn("text-xs font-bold font-mono", isToday && !isCompleted ? "text-[var(--salon-purple)] font-black" : "text-gray-500")}>
-                        {t.visit_time ? t.visit_time.substring(0, 5) : "--:--"}
-                      </span>
+                <>
+                  {upcomingMonthEvents.map(renderEventRow)}
+                  {upcomingMonthEvents.length > 0 && doneMonthEvents.length > 0 && (
+                    <div className="px-3.5 py-1.5 bg-gray-100/80 text-[10px] font-black text-gray-400 flex items-center justify-between">
+                      <span>消化済み・過去の予約</span>
+                      <span>{doneMonthEvents.length}件</span>
                     </div>
-
-                    {/* スタッフ色ドット + お客様名 */}
-                    <div className="flex items-center gap-2 min-w-0 flex-1">
-                      <span className={cn("w-2 h-2 rounded-full shrink-0", dotColor)} />
-                      <span className={cn(
-                        "text-xs font-black truncate",
-                        t.isUnfinished
-                          ? "text-orange-600"
-                          : isToday && !isCompleted
-                            ? "text-[var(--salon-purple)] text-[13px]"
-                            : "text-gray-800",
-                        isCancelled ? "line-through text-gray-400" : ""
-                      )}>
-                        {t.customers?.name || "未登録"} 様
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* ステータスバッジ（今日・未入力・キャンセル時） */}
-                  {isToday && !isCancelled && !isCompleted && (
-                    <span className="text-[10px] font-black text-white bg-[var(--salon-purple)] px-2 py-0.5 rounded-full shrink-0 ml-1 shadow-sm">
-                      本日
-                    </span>
                   )}
-                  {isToday && !isCancelled && isCompleted && (
-                    <span className="text-[10px] font-bold text-gray-500 bg-gray-200 px-1.5 py-0.5 rounded shrink-0 ml-1">
-                      本日済
-                    </span>
-                  )}
-                  {t.isUnfinished && (
-                    <span className="text-[10px] font-bold text-orange-600 bg-orange-50 border border-orange-200 px-1.5 py-0.5 rounded shrink-0 ml-1">
-                      未入力
-                    </span>
-                  )}
-                  {isCancelled && (
-                    <span className="text-[10px] font-bold text-red-600 bg-red-50 px-1.5 py-0.5 rounded shrink-0 ml-1">
-                      キャン
-                    </span>
-                  )}
-                </div>
+                  {doneMonthEvents.map(renderEventRow)}
+                </>
               );
-            })
+            })()
           )}
         </div>
       </div>
