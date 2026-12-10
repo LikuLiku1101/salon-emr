@@ -185,14 +185,22 @@ export function StaffActivityPanel({
                             href={customerHref}
                             className="font-black text-[var(--salon-purple)] hover:underline underline-offset-2"
                           >
-                            {item.targetCustomerName}様
+                            {item.targetCustomerName}
+                            {item.targetCustomerName === "お客様" ||
+                            item.targetCustomerName.includes("未連携")
+                              ? ""
+                              : "様"}
                           </LoadingLink>
                           <span className="font-medium">{particle}</span>
                         </>
                       ) : item.targetCustomerName ? (
                         <>
                           <span className="font-black text-gray-900">
-                            {item.targetCustomerName}様
+                            {item.targetCustomerName}
+                            {item.targetCustomerName === "お客様" ||
+                            item.targetCustomerName.includes("未連携")
+                              ? ""
+                              : "様"}
                           </span>
                           <span className="font-medium">{particle}</span>
                         </>

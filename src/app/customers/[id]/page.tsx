@@ -197,6 +197,7 @@ export default async function CustomerDetailPage({
             customerName={customer.name}
             collapsible={false}
             defaultOpen={true}
+            showTreatmentBar={false}
             heightClass="h-[420px]"
           />
         </section>

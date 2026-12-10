@@ -10,6 +10,7 @@ export type NoticeKind =
   | "line_incoming"
   | "line_outgoing"
   | "booking_created"
+  | "treatment_updated"
   | "customer_created";
 
 export interface DashboardNotice {
@@ -93,9 +94,9 @@ export async function getRecentDashboardNotices(limit = 10): Promise<DashboardNo
       .limit(40),
     admin
       .from("treatments")
-      .select("id, customer_id, visit_date, visit_time, status, reserved_content, created_at, customers ( id, name )")
-      .gte("created_at", sinceIso)
-      .order("created_at", { ascending: false })
+      .select("id, customer_id, visit_date, visit_time, status, reserved_content, created_at, updated_at, customers ( id, name )")
+      .or(`created_at.gte.${sinceIso},updated_at.gte.${sinceIso}`)
+      .order("updated_at", { ascending: false })
       .limit(30),
     admin
       .from("customers")
@@ -180,6 +181,11 @@ export async function getRecentDashboardNotices(limit = 10): Promise<DashboardNo
       });
     } else {
       const { kind, suffix } = classifyOutgoingLine(m.content || "", m.sender_name);
+      // 店側の手動LINE送信（「〇〇にLINEを送信しました」）は新着お知らせに掲載しない
+      if (kind === "line_outgoing") {
+        continue;
+      }
+
       const ts = new Date(m.created_at).getTime();
 
       if (kind === "line_booking" && customerId) {
@@ -205,7 +211,8 @@ export async function getRecentDashboardNotices(limit = 10): Promise<DashboardNo
     }
   }
 
-  // 2. 新規予約登録（同じ顧客に±60秒以内の予約確定LINEがある場合は重複を避ける）
+  // 2. 新規予約登録 ＆ カルテ更新（店側の動きはカルテと予約関係のみ掲載）
+  const sinceMs = new Date(sinceIso).getTime();
   for (const t of recentTreatments) {
     if (t.status === "キャンセル") continue;
     const cust = Array.isArray((t as any).customers)
@@ -213,23 +220,45 @@ export async function getRecentDashboardNotices(limit = 10): Promise<DashboardNo
       : (t as any).customers;
     if (!cust?.id || !cust?.name) continue;
 
-    const ts = new Date(t.created_at).getTime();
-    const nearLineBookings = lineBookingTimestampsByCustomer.get(cust.id) || [];
-    const hasDuplicateLineBooking = nearLineBookings.some((lt) => Math.abs(lt - ts) < 60 * 1000);
-    if (hasDuplicateLineBooking) continue;
+    const createdMs = new Date(t.created_at).getTime();
+    const updatedMs = t.updated_at ? new Date(t.updated_at).getTime() : createdMs;
+    const isUpdatedLater = updatedMs - createdMs > 2 * 60 * 1000 && updatedMs >= sinceMs;
 
-    const when = formatVisitDateShort(t.visit_date, t.visit_time);
-    notices.push({
-      id: `treatment-${t.id}`,
-      kind: "booking_created",
-      customerId: cust.id,
-      customerName: cust.name,
-      href: `/customers/${cust.id}`,
-      messageSuffix: when
-        ? `の予約（${when}）が登録されました。`
-        : "の新規予約が登録されました。",
-      createdAt: t.created_at,
-    });
+    if (isUpdatedLater) {
+      const visitDateShort = formatVisitDateShort(t.visit_date, null);
+      notices.push({
+        id: `treatment-upd-${t.id}`,
+        kind: "treatment_updated",
+        customerId: cust.id,
+        customerName: cust.name,
+        href: `/customers/${cust.id}`,
+        messageSuffix: visitDateShort
+          ? `のカルテ（${visitDateShort}）が更新されました。`
+          : "のカルテが更新されました。",
+        createdAt: t.updated_at,
+      });
+    }
+
+    if (createdMs >= sinceMs) {
+      const nearLineBookings = lineBookingTimestampsByCustomer.get(cust.id) || [];
+      const hasDuplicateLineBooking = nearLineBookings.some(
+        (lt) => Math.abs(lt - createdMs) < 60 * 1000
+      );
+      if (!hasDuplicateLineBooking) {
+        const when = formatVisitDateShort(t.visit_date, t.visit_time);
+        notices.push({
+          id: `treatment-${t.id}`,
+          kind: "booking_created",
+          customerId: cust.id,
+          customerName: cust.name,
+          href: `/customers/${cust.id}`,
+          messageSuffix: when
+            ? `の予約（${when}）が登録されました。`
+            : "の新規予約が登録されました。",
+          createdAt: t.created_at,
+        });
+      }
+    }
   }
 
   // 3. 新規顧客登録（同じ顧客に±60秒以内のLINE連携完了がある場合は重複を避ける）

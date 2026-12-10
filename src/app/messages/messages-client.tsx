@@ -58,20 +58,26 @@ function formatThreadTime(iso: string) {
 
 export function MessagesClient({
   initialLineUserId,
+  initialThreads = [],
+  initialBlockedUsers = [],
+  initialTableMissing = false,
 }: {
   initialLineUserId: string | null;
+  initialThreads?: LineThread[];
+  initialBlockedUsers?: BlockedLineUser[];
+  initialTableMissing?: boolean;
 }) {
-  const [threads, setThreads] = useState<LineThread[]>([]);
-  const [blockedUsers, setBlockedUsers] = useState<BlockedLineUser[]>([]);
+  const [threads, setThreads] = useState<LineThread[]>(initialThreads);
+  const [blockedUsers, setBlockedUsers] = useState<BlockedLineUser[]>(initialBlockedUsers);
   const [showBlockedList, setShowBlockedList] = useState(false);
   const [selectedLineUserId, setSelectedLineUserId] = useState<string | null>(
     initialLineUserId
   );
   const [searchQuery, setSearchQuery] = useState("");
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(initialThreads.length === 0 && !initialTableMissing);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isDeletingId, setIsDeletingId] = useState<string | null>(null);
-  const [tableMissing, setTableMissing] = useState(false);
+  const [tableMissing, setTableMissing] = useState(initialTableMissing);
 
   const fetchThreads = useCallback(async (silent = false) => {
     if (!silent) setIsRefreshing(true);
@@ -98,19 +104,24 @@ export function MessagesClient({
   }, []);
 
   useEffect(() => {
-    fetchThreads();
+    // 初期データがSSRで渡されている場合は即座にポーリング待機へ（重複初回fetchを削減）
+    if (initialThreads.length === 0) {
+      fetchThreads(true);
+    } else {
+      setIsLoading(false);
+    }
     const interval = setInterval(() => {
       if (document.visibilityState === "visible") {
         fetchThreads(true);
       }
-    }, 15000);
+    }, 20000);
     const onFocus = () => fetchThreads(true);
     window.addEventListener("focus", onFocus);
     return () => {
       clearInterval(interval);
       window.removeEventListener("focus", onFocus);
     };
-  }, [fetchThreads]);
+  }, [fetchThreads, initialThreads.length]);
 
   const filteredThreads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();

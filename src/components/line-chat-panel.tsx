@@ -9,12 +9,16 @@ import {
   Loader2,
   ChevronDown,
   ChevronUp,
+  ChevronRight,
   ExternalLink,
   FileText,
   X,
+  History,
+  Calendar,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { LoadingLink } from "@/components/loading-link";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { createClient } from "@/utils/supabase/client";
@@ -33,6 +37,25 @@ export interface LineChatMessage {
   created_at: string;
 }
 
+export interface ChatTreatmentBrief {
+  id: string;
+  visitDate: string;
+  visitTime: string | null;
+  content: string;
+  staffName: string | null;
+}
+
+interface CachedChatData {
+  lineUserId: string | null;
+  customerId: string | null;
+  messages: LineChatMessage[];
+  lastTreatment: ChatTreatmentBrief | null;
+  nextTreatment: ChatTreatmentBrief | null;
+}
+
+// スレッド切替時の体感待ち時間を 0ms にするクライアント側メモリキャッシュ
+const chatMemoryCache = new Map<string, CachedChatData>();
+
 interface LineChatPanelProps {
   customerId?: string | null;
   lineUserId?: string | null;
@@ -43,6 +66,8 @@ interface LineChatPanelProps {
   defaultOpen?: boolean;
   /** トークエリアの高さクラス */
   heightClass?: string;
+  /** 上部に直近・次回施術バーを表示するか（デフォルト true） */
+  showTreatmentBar?: boolean;
   /** 未読件数が変わった時のコールバック */
   onUnreadChange?: (count: number) => void;
   /** メッセージ送信成功時のコールバック */
@@ -67,6 +92,14 @@ function toJstParts(iso: string) {
   };
 }
 
+function formatBriefDate(dateStr: string, timeStr: string | null) {
+  const parts = dateStr.split("-").map(Number);
+  if (parts.length !== 3) return dateStr;
+  const dt = new Date(parts[0], parts[1] - 1, parts[2]);
+  const dow = WEEKDAYS[dt.getDay()];
+  return `${parts[1]}/${parts[2]}(${dow})${timeStr ? ` ${timeStr}` : ""}`;
+}
+
 export function LineChatPanel({
   customerId,
   lineUserId: initialLineUserId,
@@ -74,17 +107,32 @@ export function LineChatPanel({
   collapsible = false,
   defaultOpen = true,
   heightClass = "h-[420px]",
+  showTreatmentBar = true,
   onUnreadChange,
   onMessageSent,
 }: LineChatPanelProps) {
+  const cacheKey = initialLineUserId || customerId || "";
+  const initialCached = cacheKey ? chatMemoryCache.get(cacheKey) : undefined;
+
   const [isOpen, setIsOpen] = useState(defaultOpen);
-  const [messages, setMessages] = useState<LineChatMessage[]>([]);
+  const [messages, setMessages] = useState<LineChatMessage[]>(
+    initialCached?.messages || []
+  );
   const [resolvedLineUserId, setResolvedLineUserId] = useState<string | null>(
-    initialLineUserId || null
+    initialCached?.lineUserId ?? initialLineUserId ?? null
+  );
+  const [resolvedCustomerId, setResolvedCustomerId] = useState<string | null>(
+    initialCached?.customerId ?? customerId ?? null
+  );
+  const [lastTreatment, setLastTreatment] = useState<ChatTreatmentBrief | null>(
+    initialCached?.lastTreatment ?? null
+  );
+  const [nextTreatment, setNextTreatment] = useState<ChatTreatmentBrief | null>(
+    initialCached?.nextTreatment ?? null
   );
   const [unreadCount, setUnreadCount] = useState(0);
   const [tableMissing, setTableMissing] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(!initialCached);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const [inputText, setInputText] = useState("");
@@ -94,7 +142,7 @@ export function LineChatPanel({
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const lastCountRef = useRef(0);
+  const lastCountRef = useRef(initialCached?.messages.length || 0);
 
   const scrollToBottom = useCallback((smooth = false) => {
     const el = scrollRef.current;
@@ -127,11 +175,29 @@ export function LineChatPanel({
         const data = await res.json();
         if (!data.success || data.skipped) return;
 
-        setResolvedLineUserId(data.lineUserId || null);
-        setTableMissing(Boolean(data.tableMissing));
-
+        const nextLineUserId = data.lineUserId || null;
+        const nextCustomerId = data.customer?.id || customerId || null;
         const nextMessages: LineChatMessage[] = data.messages || [];
+        const nextLast: ChatTreatmentBrief | null = data.lastTreatment ?? null;
+        const nextUpcoming: ChatTreatmentBrief | null = data.nextTreatment ?? null;
+
+        setResolvedLineUserId(nextLineUserId);
+        setResolvedCustomerId(nextCustomerId);
+        setLastTreatment(nextLast);
+        setNextTreatment(nextUpcoming);
+        setTableMissing(Boolean(data.tableMissing));
         setMessages(nextMessages);
+
+        const key = nextLineUserId || nextCustomerId || "";
+        if (key) {
+          chatMemoryCache.set(key, {
+            lineUserId: nextLineUserId,
+            customerId: nextCustomerId,
+            messages: nextMessages,
+            lastTreatment: nextLast,
+            nextTreatment: nextUpcoming,
+          });
+        }
 
         const nextUnread = Number(data.unreadCount || 0);
         setUnreadCount(nextUnread);
@@ -162,10 +228,30 @@ export function LineChatPanel({
     }
   }, []);
 
-  // 初期読み込み（開いている場合は既読にする）
+  // 相手が変わったらキャッシュを即時反映し、裏で最新を取得
   useEffect(() => {
-    lastCountRef.current = 0;
-    fetchMessages({ markRead: isOpen });
+    const key = initialLineUserId || customerId || "";
+    const cached = key ? chatMemoryCache.get(key) : undefined;
+    if (cached) {
+      setResolvedLineUserId(cached.lineUserId);
+      setResolvedCustomerId(cached.customerId);
+      setMessages(cached.messages);
+      setLastTreatment(cached.lastTreatment);
+      setNextTreatment(cached.nextTreatment);
+      setIsLoading(false);
+      lastCountRef.current = cached.messages.length;
+      setTimeout(() => scrollToBottom(false), 30);
+    } else {
+      setResolvedLineUserId(initialLineUserId || null);
+      setResolvedCustomerId(customerId || null);
+      setMessages([]);
+      setLastTreatment(null);
+      setNextTreatment(null);
+      setIsLoading(true);
+      lastCountRef.current = 0;
+    }
+
+    fetchMessages({ silent: Boolean(cached), markRead: isOpen });
   }, [customerId, initialLineUserId]);
 
   // 折りたたみを開いた瞬間に既読化＆下端スクロール
@@ -176,14 +262,14 @@ export function LineChatPanel({
     }
   }, [isOpen, fetchMessages, scrollToBottom]);
 
-  // 開いている間は10秒ごとに自動ポーリング + ウィンドウ復帰時に即時取得
+  // 開いている間は15秒ごとに自動ポーリング + ウィンドウ復帰時に即時取得
   useEffect(() => {
     if (!resolvedLineUserId) return;
     const interval = setInterval(() => {
       if (document.visibilityState === "visible") {
         fetchMessages({ silent: true, markRead: isOpen });
       }
-    }, 10000);
+    }, 15000);
 
     const onFocus = () => fetchMessages({ silent: true, markRead: isOpen });
     window.addEventListener("focus", onFocus);
@@ -203,7 +289,7 @@ export function LineChatPanel({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          customerId,
+          customerId: resolvedCustomerId,
           lineUserId: resolvedLineUserId,
           text: trimmed,
         }),
@@ -264,7 +350,7 @@ export function LineChatPanel({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          customerId,
+          customerId: resolvedCustomerId,
           lineUserId: resolvedLineUserId,
           imageUrl,
         }),
@@ -288,6 +374,9 @@ export function LineChatPanel({
   };
 
   const initialChar = (customerName || "様").trim().charAt(0) || "L";
+  const displayNameWithHonorific = `${customerName}${
+    customerName.includes("未連携") ? "" : " 様"
+  }`;
 
   return (
     <div
@@ -308,10 +397,25 @@ export function LineChatPanel({
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="font-black text-sm truncate">
-                {customerName}
-                {customerName.includes("未連携") ? "" : " 様"} のLINEトーク
-              </span>
+              {resolvedCustomerId ? (
+                <span
+                  onClick={(e) => e.stopPropagation()}
+                  title="お客様の個人ページを開く"
+                  className="min-w-0"
+                >
+                  <LoadingLink
+                    href={`/customers/${resolvedCustomerId}`}
+                    className="font-black text-sm truncate inline-flex items-center gap-0.5 text-white hover:text-emerald-300 hover:underline underline-offset-2 transition-colors"
+                  >
+                    <span className="truncate">{displayNameWithHonorific}</span>
+                    <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                  </LoadingLink>
+                </span>
+              ) : (
+                <span className="font-black text-sm truncate">
+                  {displayNameWithHonorific} のLINEトーク
+                </span>
+              )}
               {unreadCount > 0 && (
                 <Badge className="bg-[#06C755] hover:bg-[#06C755] text-white border-0 text-[10px] font-black px-1.5 py-0 h-5">
                   未読 {unreadCount}
@@ -320,7 +424,9 @@ export function LineChatPanel({
             </div>
             <p className="text-[10px] text-slate-300 font-medium truncate">
               {resolvedLineUserId
-                ? `メッセージ ${messages.length}件 ／ ここから直接返信できます`
+                ? resolvedCustomerId
+                  ? `名前タップで個人カルテへ ／ メッセージ ${messages.length}件`
+                  : `メッセージ ${messages.length}件 ／ ここから直接返信できます`
                 : "LINE未連携（連携後にトーク履歴と返信が利用できます）"}
             </p>
           </div>
@@ -348,6 +454,56 @@ export function LineChatPanel({
           )}
         </div>
       </div>
+
+      {/* 直近の施術 ＆ 次回予約 バー（顧客紐付け済み＆開いている時） */}
+      {isOpen && showTreatmentBar && resolvedCustomerId && (
+        <div className="bg-slate-50 border-b border-slate-200 px-3 py-2 grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
+          {/* 直近の施術 */}
+          {lastTreatment ? (
+            <LoadingLink
+              href={`/treatments/${lastTreatment.id}`}
+              className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 hover:border-[var(--salon-purple)]/50 transition-colors min-w-0"
+            >
+              <History className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span className="font-black text-slate-500 shrink-0">前回</span>
+              <span className="font-black text-slate-800 shrink-0 tabular-nums">
+                {formatBriefDate(lastTreatment.visitDate, null)}
+              </span>
+              <span className="text-slate-600 font-bold truncate">
+                {lastTreatment.content}
+                {lastTreatment.staffName ? `（${lastTreatment.staffName}）` : ""}
+              </span>
+            </LoadingLink>
+          ) : (
+            <div className="flex items-center gap-1.5 bg-white/70 border border-slate-200/70 rounded-lg px-2.5 py-1.5 text-slate-400">
+              <History className="w-3.5 h-3.5 shrink-0" />
+              <span className="font-bold">前回施術：履歴なし</span>
+            </div>
+          )}
+
+          {/* 次回の施術・予約 */}
+          {nextTreatment ? (
+            <LoadingLink
+              href={`/treatments/${nextTreatment.id}`}
+              className="flex items-center gap-1.5 bg-purple-50/70 border border-purple-200 rounded-lg px-2.5 py-1.5 hover:bg-purple-50 transition-colors min-w-0"
+            >
+              <Calendar className="w-3.5 h-3.5 text-[var(--salon-purple)] shrink-0" />
+              <span className="font-black text-[var(--salon-purple)] shrink-0">次回</span>
+              <span className="font-black text-slate-900 shrink-0 tabular-nums">
+                {formatBriefDate(nextTreatment.visitDate, nextTreatment.visitTime)}
+              </span>
+              <span className="text-slate-700 font-bold truncate">
+                {nextTreatment.content}
+              </span>
+            </LoadingLink>
+          ) : (
+            <div className="flex items-center gap-1.5 bg-white/70 border border-slate-200/70 rounded-lg px-2.5 py-1.5 text-slate-400">
+              <Calendar className="w-3.5 h-3.5 shrink-0" />
+              <span className="font-bold">次回予約：未定</span>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* トーク本体 */}
       {isOpen && (
@@ -531,7 +687,6 @@ export function LineChatPanel({
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
                   onKeyDown={(e) => {
-                    // PCでは Ctrl+Enter / Cmd+Enter で送信（日本語IME確定のEnter誤送信防止）
                     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
                       e.preventDefault();
                       handleSendText();

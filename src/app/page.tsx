@@ -103,6 +103,13 @@ function getNoticeBadgeStyle(kind: NoticeKind): {
         label: "予約",
         Icon: Calendar,
       };
+    case "treatment_updated":
+      return {
+        bg: "bg-indigo-50 border-indigo-200",
+        text: "text-indigo-700",
+        label: "カルテ",
+        Icon: FileText,
+      };
     case "customer_created":
       return {
         bg: "bg-teal-50 border-teal-200",

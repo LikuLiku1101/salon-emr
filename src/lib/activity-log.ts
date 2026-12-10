@@ -70,6 +70,11 @@ export async function logStaffActivity(params: {
       ? { id: params.actor.id || null, name: params.actor.name }
       : await getCurrentActor();
 
+    // オーナー（守屋）自身の操作はスタッフ操作履歴に記録・表示しない
+    if (actor.name.includes("守屋")) {
+      return;
+    }
+
     const admin = createAdminClient();
     const { error } = await admin.from("staff_activity_logs").insert({
       actor_staff_id: actor.id,
@@ -102,14 +107,15 @@ export async function getRecentStaffActivityLogs(limit = 30): Promise<{
   const { data: rows, error } = await admin
     .from("staff_activity_logs")
     .select("*")
+    .not("actor_name", "ilike", "%守屋%")
     .gte("created_at", sinceIso)
     .order("created_at", { ascending: false })
     .limit(limit);
 
-  if (!error && rows && rows.length > 0) {
+  if (!error) {
     return {
       tableMissing: false,
-      items: rows.map((r: any) => ({
+      items: (rows || []).map((r: any) => ({
         id: r.id,
         actorName: r.actor_name || "スタッフ",
         actionType: r.action_type || "other",
@@ -160,7 +166,8 @@ export async function getRecentStaffActivityLogs(limit = 30): Promise<{
   }
 
   for (const m of lineRes.data || []) {
-    const custName = m.customer_id ? custNameById.get(m.customer_id) || "お客様" : "お客様";
+    if ((m.sender_name || "").includes("守屋")) continue;
+    const custName = m.customer_id ? custNameById.get(m.customer_id) || "未連携ユーザー" : "未連携ユーザー";
     const preview = (m.content || "").replace(/\s+/g, " ").slice(0, 26);
     fallback.push({
       id: `fb-line-${m.id}`,
@@ -177,7 +184,7 @@ export async function getRecentStaffActivityLogs(limit = 30): Promise<{
   for (const t of (treatRes.data || []) as any[]) {
     const st = Array.isArray(t.staff) ? t.staff[0] : t.staff;
     const cu = Array.isArray(t.customers) ? t.customers[0] : t.customers;
-    if (!st?.name || !cu?.name) continue;
+    if (!st?.name || !cu?.name || st.name.includes("守屋")) continue;
     fallback.push({
       id: `fb-tr-${t.id}`,
       actorName: st.name,
