@@ -35,7 +35,18 @@ export default async function NewCustomerPage() {
 
     // 管理者に新規顧客登録を通知
     const { sendAdminNotification } = await import("@/lib/line");
-    await sendAdminNotification(`【新規顧客が登録されました】\nお名前：${name}様 (${gender})\n電話番号：${phone || "未登録"}`);
+    await sendAdminNotification(
+      `【新規顧客が登録されました】\nお名前：${name}様 (${gender})\n電話番号：${phone || "未登録"}`,
+      `/customers/${data.id}`
+    );
+    const { logStaffActivity } = await import("@/lib/activity-log");
+    await logStaffActivity({
+      actionType: "customer_create",
+      summary: "新規顧客登録しました",
+      targetCustomerId: data.id,
+      targetCustomerName: name,
+      targetUrl: `/customers/${data.id}`,
+    });
 
     // 成功したらキャッシュを更新して一覧画面へ戻る
     revalidatePath("/customers");

@@ -6,6 +6,7 @@ import { format } from "date-fns";
 import { ja } from "date-fns/locale";
 import { sendLineMessage, sendAdminNotification } from "@/lib/line";
 import { sendPushToOwner } from "@/lib/push";
+import { logStaffActivity } from "@/lib/activity-log";
 
 export async function createReservation(formData: FormData) {
   const supabase = await createClient();
@@ -87,6 +88,13 @@ export async function createReservation(formData: FormData) {
     `【新しい予約が登録されました】\nお客様：${bookingCustomer?.name || "不明"}様\n日時：${dateStrShort} ${timeStrShort}\n内容：${reserved_content || "未定"}`,
     `/treatments/${treatment.id}`
   );
+  await logStaffActivity({
+    actionType: "booking_create",
+    summary: `新規予約（${dateStrShort} ${timeStrShort}）を登録しました`,
+    targetCustomerId: customer_id,
+    targetCustomerName: bookingCustomer?.name || "お客様",
+    targetUrl: `/treatments/${treatment.id}`,
+  });
 
   // LINE自動送信
   try {
@@ -173,6 +181,13 @@ export async function createDetailedTreatment(customerId: string) {
       body: `${cust?.name || "お客様"}様（${today} / ${visit_count}回目）の施術シートが作成されました`,
       url: `/treatments/${treatment.id}`,
       tag: `shine-treatment-new-${treatment.id}`,
+    });
+    await logStaffActivity({
+      actionType: "treatment_create",
+      summary: `カルテ（${today} / ${visit_count}回目）を新規登録しました`,
+      targetCustomerId: customerId,
+      targetCustomerName: cust?.name || "お客様",
+      targetUrl: `/treatments/${treatment.id}`,
     });
   } catch (pushErr) {
     console.error("Failed to send treatment create push:", pushErr);

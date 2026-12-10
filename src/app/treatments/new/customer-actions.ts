@@ -4,6 +4,7 @@ import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { sendPushToOwner } from "@/lib/push";
+import { logStaffActivity } from "@/lib/activity-log";
 
 export async function createNewCustomerAndTreatment(formData: FormData) {
   const supabase = await createClient();
@@ -61,6 +62,13 @@ export async function createNewCustomerAndTreatment(formData: FormData) {
       body: `${name}様（${gender || "未設定"}）の新規登録と施術シート作成が行われました`,
       url: `/treatments/${treatment.id}`,
       tag: `shine-customer-treatment-new-${treatment.id}`,
+    });
+    await logStaffActivity({
+      actionType: "treatment_create",
+      summary: "新規顧客登録＆カルテを作成しました",
+      targetCustomerId: customer.id,
+      targetCustomerName: name,
+      targetUrl: `/treatments/${treatment.id}`,
     });
   } catch (pushErr) {
     console.error("Failed to send new customer treatment push:", pushErr);

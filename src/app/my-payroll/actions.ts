@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/utils/supabase/server";
 import { sendPushToOwner } from "@/lib/push";
+import { logStaffActivity } from "@/lib/activity-log";
 import type { StaffIssuerProfile } from "@/lib/invoice-pdf";
 
 async function getCurrentStaff() {
@@ -145,6 +146,13 @@ export async function approveStaffInvoice(input: {
     console.error("sendInvoiceApprovedToOwner push error:", pushErr);
   }
 
+  await logStaffActivity({
+    actionType: "invoice_approve",
+    summary: `${invoice.year}年${invoice.month}月分の施術明細を承認・請求書発行しました（¥${invoice.grand_total.toLocaleString()}）`,
+    targetUrl: `/dashboard?year=${invoice.year}&month=${invoice.month}`,
+    actor: { id: staff.id, name: staff.name },
+  });
+
   revalidatePath("/my-payroll");
   revalidatePath("/dashboard");
   return { success: true };
@@ -193,6 +201,13 @@ export async function requestInvoiceRevision(invoiceId: string, comment: string)
     body: `${invoice.year}年${invoice.month}月分：${trimmed}`,
     url: `/dashboard?year=${invoice.year}&month=${invoice.month}`,
     tag: `shine-invoice-rev-${invoice.id}`,
+  });
+
+  await logStaffActivity({
+    actionType: "invoice_revision",
+    summary: `${invoice.year}年${invoice.month}月分の施術明細に修正依頼を送りました`,
+    targetUrl: `/dashboard?year=${invoice.year}&month=${invoice.month}`,
+    actor: { id: staff.id, name: staff.name },
   });
 
   revalidatePath("/my-payroll");

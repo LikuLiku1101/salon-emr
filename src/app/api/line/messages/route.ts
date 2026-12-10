@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient, createAdminClient } from "@/utils/supabase/server";
 import { hasFreshAccessToken } from "@/utils/supabase/token-check";
 import { sendLineMessage, sendLineImageMessage } from "@/lib/line";
+import { logStaffActivity } from "@/lib/activity-log";
 
 export interface LineMessageItem {
   id: string;
@@ -288,21 +289,24 @@ export async function POST(request: Request) {
       .maybeSingle();
 
     let resolvedCustomerId = customerId;
+    let resolvedCustomerName: string | null = null;
 
     if (customerId && !lineUserId) {
       const { data: cust } = await admin
         .from("customers")
-        .select("id, line_user_id")
+        .select("id, name, line_user_id")
         .eq("id", customerId)
         .maybeSingle();
       lineUserId = cust?.line_user_id || null;
-    } else if (lineUserId && !resolvedCustomerId) {
+      resolvedCustomerName = cust?.name || null;
+    } else if (lineUserId) {
       const { data: cust } = await admin
         .from("customers")
-        .select("id")
+        .select("id, name")
         .eq("line_user_id", lineUserId)
         .maybeSingle();
-      resolvedCustomerId = cust?.id || null;
+      if (!resolvedCustomerId) resolvedCustomerId = cust?.id || null;
+      resolvedCustomerName = cust?.name || null;
     }
 
     if (!lineUserId) {
@@ -338,6 +342,21 @@ export async function POST(request: Request) {
       .eq("line_user_id", lineUserId)
       .eq("direction", "incoming")
       .eq("is_read", false);
+
+    // スタッフ操作ログに記録
+    const previewText = imageUrl
+      ? text
+        ? `画像＋「${text.replace(/\s+/g, " ").slice(0, 20)}」をLINE送信しました`
+        : "画像をLINE送信しました"
+      : `LINEを送信しました「${text.replace(/\s+/g, " ").slice(0, 26)}${text.length > 26 ? "…" : ""}」`;
+    await logStaffActivity({
+      actionType: "line_send",
+      summary: previewText,
+      targetCustomerId: resolvedCustomerId,
+      targetCustomerName: resolvedCustomerName || "お客様",
+      targetUrl: resolvedCustomerId ? `/customers/${resolvedCustomerId}#line-chat` : "/messages",
+      actor: staff ? { id: staff.id, name: staff.name } : undefined,
+    });
 
     return NextResponse.json({ success: true });
   } catch (error: any) {
@@ -404,6 +423,15 @@ export async function DELETE(request: Request) {
       });
       if (blockErr) throw blockErr;
     }
+
+    await logStaffActivity({
+      actionType: "line_delete",
+      summary:
+        mode === "block"
+          ? `LINEトークを削除＆ブロックしました（${displayName || "不明"}）`
+          : `LINEトークを削除しました（${displayName || "不明"}）`,
+      targetUrl: "/messages",
+    });
 
     return NextResponse.json({ success: true, mode });
   } catch (error: any) {

@@ -7,6 +7,7 @@ import { format } from "date-fns";
 import { ja } from "date-fns/locale";
 import { sendLineMessage, sendReceiptToCustomerLine } from "@/lib/line";
 import { sendPushToOwner } from "@/lib/push";
+import { logStaffActivity } from "@/lib/activity-log";
 
 export async function saveTreatmentDetails(
   treatmentId: string, 
@@ -273,6 +274,13 @@ export async function saveTreatmentDetails(
       url: `/treatments/${treatmentId}`,
       tag: `shine-treatment-edit-${treatmentId}`,
     });
+    await logStaffActivity({
+      actionType: "treatment_update",
+      summary: `カルテ${statusLabel}（${finalDate} / ¥${Number(finalAmount || 0).toLocaleString()}）を保存しました`,
+      targetCustomerId: current.customer_id,
+      targetCustomerName: cust?.name || "お客様",
+      targetUrl: `/treatments/${treatmentId}`,
+    });
   } catch (pushErr) {
     console.error("Failed to send treatment edit push:", pushErr);
   }
@@ -318,6 +326,14 @@ export async function sendTreatmentLineMessage(treatmentId: string) {
       .from("treatments")
       .update({ line_notified: true })
       .eq("id", treatmentId);
+
+    await logStaffActivity({
+      actionType: "line_send",
+      summary: "カルテからお礼LINEを送信しました",
+      targetCustomerId: treatment.customer_id,
+      targetCustomerName: customerName,
+      targetUrl: `/treatments/${treatmentId}`,
+    });
 
     revalidatePath(`/treatments/${treatmentId}`);
     return { success: true };
@@ -378,6 +394,12 @@ export async function sendTreatmentReceiptLine(input: {
       proviso: input.proviso || "施術代として",
       pdfUrl: input.pdfUrl,
       imageUrl: input.imageUrl,
+    });
+    await logStaffActivity({
+      actionType: "receipt_send",
+      summary: `領収証PDF（¥${Number(input.amount || 0).toLocaleString()}）をLINE送信しました`,
+      targetCustomerName: input.recipientName || customer.name || "お客様",
+      targetUrl: `/treatments/${input.treatmentId}`,
     });
     return { success: true };
   } catch (err: any) {

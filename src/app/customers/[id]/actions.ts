@@ -2,9 +2,16 @@
 
 import { createClient } from "@/utils/supabase/server";
 import { revalidatePath } from "next/cache";
+import { logStaffActivity } from "@/lib/activity-log";
 
 export async function deleteTreatment(treatmentId: string, customerId: string) {
   const supabase = await createClient();
+
+  const { data: cust } = await supabase
+    .from("customers")
+    .select("name")
+    .eq("id", customerId)
+    .maybeSingle();
 
   // 1. treatment_details（子テーブル）の削除
   const { error: detailsError } = await supabase
@@ -28,6 +35,14 @@ export async function deleteTreatment(treatmentId: string, customerId: string) {
     return { success: false, error: "施術記録の削除に失敗しました" };
   }
 
+  await logStaffActivity({
+    actionType: "treatment_delete",
+    summary: "カルテを削除しました",
+    targetCustomerId: customerId,
+    targetCustomerName: cust?.name || "お客様",
+    targetUrl: `/customers/${customerId}`,
+  });
+
   revalidatePath(`/customers/${customerId}`);
   revalidatePath("/treatments");
   return { success: true };
@@ -35,6 +50,12 @@ export async function deleteTreatment(treatmentId: string, customerId: string) {
 
 export async function deleteCustomer(customerId: string) {
   const supabase = await createClient();
+
+  const { data: cust } = await supabase
+    .from("customers")
+    .select("name")
+    .eq("id", customerId)
+    .maybeSingle();
 
   const { error } = await supabase
     .from("customers")
@@ -45,6 +66,13 @@ export async function deleteCustomer(customerId: string) {
     console.error("Delete Customer Error:", error);
     return { success: false, error: "お客様情報の削除に失敗しました" };
   }
+
+  await logStaffActivity({
+    actionType: "customer_delete",
+    summary: "顧客データを削除しました",
+    targetCustomerName: cust?.name || "お客様",
+    targetUrl: "/customers",
+  });
 
   revalidatePath("/customers");
   return { success: true };
@@ -85,6 +113,14 @@ export async function updateCustomer(customerId: string, formData: FormData) {
     return { success: false, error: "お客様情報の更新に失敗しました" };
   }
 
+  await logStaffActivity({
+    actionType: "customer_update",
+    summary: "顧客情報を編集しました",
+    targetCustomerId: customerId,
+    targetCustomerName: name,
+    targetUrl: `/customers/${customerId}`,
+  });
+
   revalidatePath(`/customers/${customerId}`);
   revalidatePath("/customers");
   return { success: true };
@@ -124,6 +160,16 @@ export async function sendManualLineMessage(customerId: string, text: string) {
       customerId,
       senderName: staffName || "スタッフ",
       senderStaffId: staffId,
+    });
+
+    const preview = text.replace(/\s+/g, " ").slice(0, 26);
+    await logStaffActivity({
+      actionType: "line_send",
+      summary: `LINEを送信しました「${preview}${text.length > 26 ? "…" : ""}」`,
+      targetCustomerId: customerId,
+      targetCustomerName: customer.name,
+      targetUrl: `/customers/${customerId}#line-chat`,
+      actor: staffName ? { id: staffId, name: staffName } : undefined,
     });
     
     revalidatePath(`/customers/${customerId}`);

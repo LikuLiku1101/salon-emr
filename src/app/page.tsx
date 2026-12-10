@@ -1,4 +1,6 @@
-import { createClient } from "@/utils/supabase/server";
+import { createClient, createAdminClient } from "@/utils/supabase/server";
+import { headers } from "next/headers";
+import { VERIFIED_USER_EMAIL_HEADER } from "@/utils/supabase/middleware";
 import { format } from "date-fns";
 import { ja } from "date-fns/locale";
 import {
@@ -24,6 +26,8 @@ import {
   type DashboardNotice,
   type NoticeKind,
 } from "@/lib/dashboard-notices";
+import { getRecentStaffActivityLogs } from "@/lib/activity-log";
+import { StaffActivityPanel } from "@/components/staff-activity-panel";
 
 const COURSE_NAMES = ["全身脱毛", "フェイスセット", "VIOセット", "腰から下セット", "首から下セット"];
 
@@ -119,14 +123,28 @@ function getNoticeBadgeStyle(kind: NoticeKind): {
 export default async function Dashboard() {
   const supabase = await createClient();
 
+  // ログイン中ユーザーがオーナー（守屋）かどうかをサーバー側で厳格判定
+  const headerList = await headers();
+  const verifiedEmail = headerList.get(VERIFIED_USER_EMAIL_HEADER);
+  let isOwner = false;
+  if (verifiedEmail) {
+    const admin = createAdminClient();
+    const { data: me } = await admin
+      .from("staff")
+      .select("name")
+      .eq("email", verifiedEmail)
+      .maybeSingle();
+    isOwner = Boolean(me?.name?.includes("守屋"));
+  }
+
   // 今日・昨日の日付を取得 (JST固定)
   const todayJst = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Tokyo" }));
   const today = format(todayJst, "yyyy-MM-dd");
   const yesterdayJst = new Date(todayJst.getTime() - 24 * 60 * 60 * 1000);
   const yesterday = format(yesterdayJst, "yyyy-MM-dd");
 
-  // 本日の予約情報と直近7日以内の新着お知らせ（最大10件）を並列取得
-  const [{ data: todayTreatments }, recentNotices] = await Promise.all([
+  // 本日の予約情報と直近7日以内の新着お知らせ（＋オーナーのみスタッフ操作履歴）を並列取得
+  const [{ data: todayTreatments }, recentNotices, staffActivity] = await Promise.all([
     supabase
       .from("treatments")
       .select(
@@ -143,6 +161,12 @@ export default async function Dashboard() {
       console.error("[Dashboard] Failed to load notices:", err);
       return [] as DashboardNotice[];
     }),
+    isOwner
+      ? getRecentStaffActivityLogs(20).catch((err) => {
+          console.error("[Dashboard] Failed to load staff activity:", err);
+          return { items: [], tableMissing: false };
+        })
+      : Promise.resolve(null),
   ]);
 
   return (
@@ -354,6 +378,16 @@ export default async function Dashboard() {
           </div>
         </section>
       </div>
+
+      {/* オーナー（守屋）アカウント限定：スタッフ操作履歴 */}
+      {isOwner && staffActivity && (
+        <StaffActivityPanel
+          items={staffActivity.items}
+          todayStr={today}
+          yesterdayStr={yesterday}
+          tableMissing={staffActivity.tableMissing}
+        />
+      )}
     </div>
   );
 }

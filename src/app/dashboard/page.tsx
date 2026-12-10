@@ -1,4 +1,6 @@
-import { createClient } from "@/utils/supabase/server";
+import { createClient, createAdminClient } from "@/utils/supabase/server";
+import { headers } from "next/headers";
+import { VERIFIED_USER_EMAIL_HEADER } from "@/utils/supabase/middleware";
 import { ArrowLeft, TrendingUp, CalendarCheck, DollarSign, Wallet, Swords } from "lucide-react";
 import Link from "next/link";
 import { SyncButton } from "./sync-button";
@@ -13,6 +15,8 @@ import {
   MonthlyTreatmentsAccordion,
   type MonthlyTreatmentRow,
 } from "./monthly-treatments-accordion";
+import { getRecentStaffActivityLogs } from "@/lib/activity-log";
+import { StaffActivityPanel } from "@/components/staff-activity-panel";
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 
@@ -77,9 +81,25 @@ export default async function DashboardPage({
   const supabase = await createClient();
   const resolvedParams = await searchParams;
   
-  // JST基準で今日の日付を取得
+  // JST基準で今日・昨日の日付を取得
   const nowJst = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Tokyo" }));
   const today = `${nowJst.getFullYear()}-${String(nowJst.getMonth() + 1).padStart(2, '0')}-${String(nowJst.getDate()).padStart(2, '0')}`;
+  const yesterdayJst = new Date(nowJst.getTime() - 24 * 60 * 60 * 1000);
+  const yesterday = `${yesterdayJst.getFullYear()}-${String(yesterdayJst.getMonth() + 1).padStart(2, '0')}-${String(yesterdayJst.getDate()).padStart(2, '0')}`;
+
+  // オーナー判定（守屋アカウント限定機能用）
+  const headerList = await headers();
+  const verifiedEmail = headerList.get(VERIFIED_USER_EMAIL_HEADER);
+  let isOwner = false;
+  if (verifiedEmail) {
+    const admin = createAdminClient();
+    const { data: me } = await admin
+      .from("staff")
+      .select("name")
+      .eq("email", verifiedEmail)
+      .maybeSingle();
+    isOwner = Boolean(me?.name?.includes("守屋"));
+  }
 
   const currentYear = resolvedParams.year ? parseInt(resolvedParams.year as string) : nowJst.getFullYear();
   const currentMonth = resolvedParams.month ? parseInt(resolvedParams.month as string) : nowJst.getMonth() + 1;
@@ -104,10 +124,11 @@ export default async function DashboardPage({
     { data: allTreatments },
     { data: allContracts },
     { data: staffRows },
-    { data: monthInvoices },
-    { data: monthAdExpenses },
+    monthInvoices,
+    monthAdExpenses,
     prevTreatmentsRes,
     prevAdExpensesRes,
+    staffActivity,
   ] = await Promise.all([
     supabase
       .from("treatments")
@@ -149,7 +170,10 @@ export default async function DashboardPage({
           .gte("expense_date", prevFirstDay)
           .lte("expense_date", prevLastDay)
       : Promise.resolve({ data: null as any[] | null }),
-  ]);
+    isOwner
+      ? getRecentStaffActivityLogs(30).catch(() => ({ items: [], tableMissing: false }))
+      : Promise.resolve(null),
+  ]).then(([t, c, s, inv, ad, pt, pad, act]) => [t, c, s, inv.data, ad.data, pt, pad, act] as const);
 
   const monthlyAdExpense = (monthAdExpenses || []).reduce(
     (sum: number, row: any) => sum + (Number(row.amount) || 0),
@@ -879,6 +903,17 @@ export default async function DashboardPage({
             isCashBasis={isCashBasis}
           />
         </div>
+
+        {/* オーナー（守屋）専用：スタッフ操作履歴（最新30件） */}
+        {isOwner && staffActivity && (
+          <StaffActivityPanel
+            items={staffActivity.items}
+            todayStr={today}
+            yesterdayStr={yesterday}
+            tableMissing={staffActivity.tableMissing}
+            title="スタッフ操作履歴（直近14日・最大30件）"
+          />
+        )}
 
       </div>
     </div>
