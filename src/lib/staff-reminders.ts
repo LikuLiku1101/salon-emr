@@ -33,7 +33,7 @@ export async function sendStaffBookingReminders(
   const targetDateStr = format(targetDate, "yyyy-MM-dd");
   const dayLabel = isTomorrow ? "明日" : "本日";
 
-  // 2. 対象日の予約情報を取得 (スタッフ、顧客情報込み)
+  // 2. 対象日の予約情報を取得 (スタッフ、顧客、契約情報込み)
   const { data: treatments, error } = await supabase
     .from("treatments")
     .select(
@@ -41,7 +41,8 @@ export async function sendStaffBookingReminders(
       visit_time,
       reserved_content,
       customers ( name ),
-      staff ( id, name )
+      staff ( id, name ),
+      contracts ( course_name )
     `
     )
     .eq("visit_date", targetDateStr)
@@ -81,20 +82,30 @@ export async function sendStaffBookingReminders(
   for (const staffId in staffSchedules) {
     const { staff, appointments } = staffSchedules[staffId];
 
-    const summaryLines = appointments
+    const bulletLines = appointments
       .map((a) => {
         const time = a.visit_time ? a.visit_time.substring(0, 5) : "--:--";
         const cust = Array.isArray(a.customers) ? a.customers[0] : a.customers;
+        const contract = Array.isArray(a.contracts) ? a.contracts[0] : a.contracts;
         const customerName = cust?.name || "お客様";
-        const content = a.reserved_content || "内容未定";
-        return `${time} ${customerName}様(${content})`;
+        const content = a.reserved_content || contract?.course_name || "内容未定";
+        return `・${time} ${customerName}様 (${content})`;
       })
-      .join(" / ");
+      .join("\n");
+
+    const greeting = isTomorrow
+      ? `お疲れ様です、${staff.name}さん！😊\n明日（${dateDisplay}）の予約リストです。`
+      : `おはようございます、${staff.name}さん！😊\n本日（${dateDisplay}）の予約リストです。`;
+    const closing = isTomorrow
+      ? `明日のご出勤よろしくお願いします！✨`
+      : `今日も一日よろしくお願いします！✨`;
+
+    const fullBody = `${greeting}\n\n${bulletLines}\n\n${closing}`.slice(0, 450);
 
     try {
       const pushRes = await sendPushToStaff(staffId, {
         title: `${dayLabel}（${dateDisplay}）の予約 ${appointments.length}件`,
-        body: `${staff.name}さん：${summaryLines}`.slice(0, 180),
+        body: fullBody,
         url: "/treatments",
         tag: `shine-staff-reminder-${isTomorrow ? "eve" : "day"}-${targetDateStr}`,
       });
