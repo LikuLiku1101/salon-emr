@@ -96,7 +96,7 @@ export async function sendStaffBookingReminders(
         title: `${dayLabel}（${dateDisplay}）の予約 ${appointments.length}件`,
         body: `${staff.name}さん：${summaryLines}`.slice(0, 180),
         url: "/treatments",
-        tag: `shine-staff-reminder-${targetDateStr}`,
+        tag: `shine-staff-reminder-${isTomorrow ? "eve" : "day"}-${targetDateStr}`,
       });
       processed.push({
         staff: staff.name,
