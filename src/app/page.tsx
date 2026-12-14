@@ -17,6 +17,7 @@ import {
   Heart,
   FileText,
   Clock,
+  Building2,
 } from "lucide-react";
 import Link from "next/link";
 import { LoadingLink } from "@/components/loading-link";
@@ -150,8 +151,8 @@ export default async function Dashboard() {
   const yesterdayJst = new Date(todayJst.getTime() - 24 * 60 * 60 * 1000);
   const yesterday = format(yesterdayJst, "yyyy-MM-dd");
 
-  // 本日の予約情報と直近7日以内の新着お知らせ（＋オーナーのみスタッフ操作履歴）を並列取得
-  const [{ data: todayTreatments }, recentNotices, staffActivity] = await Promise.all([
+  // 本日の予約情報・箱貸し・直近7日以内の新着お知らせ（＋オーナーのみスタッフ操作履歴）を並列取得
+  const [{ data: todayTreatments }, todayRentalsRes, recentNotices, staffActivity] = await Promise.all([
     supabase
       .from("treatments")
       .select(
@@ -164,6 +165,11 @@ export default async function Dashboard() {
       )
       .eq("visit_date", today)
       .order("visit_time", { ascending: true }),
+    createAdminClient()
+      .from("room_rentals")
+      .select("id, rental_date, start_time, end_time")
+      .eq("rental_date", today)
+      .order("start_time", { ascending: true }),
     getRecentDashboardNotices(10).catch((err) => {
       console.error("[Dashboard] Failed to load notices:", err);
       return [] as DashboardNotice[];
@@ -175,6 +181,20 @@ export default async function Dashboard() {
         })
       : Promise.resolve(null),
   ]);
+
+  const todayRentals = todayRentalsRes.error ? [] : (todayRentalsRes.data || []);
+  const todaySchedule = [
+    ...(todayTreatments || []).map((t: any) => ({
+      kind: "treatment" as const,
+      sortTime: t.visit_time || "99:99:99",
+      data: t,
+    })),
+    ...todayRentals.map((r: any) => ({
+      kind: "room_rental" as const,
+      sortTime: r.start_time || "99:99:99",
+      data: r,
+    })),
+  ].sort((a, b) => a.sortTime.localeCompare(b.sortTime));
 
   return (
     <div className="p-4 sm:p-8 max-w-7xl mx-auto space-y-8">
@@ -222,9 +242,54 @@ export default async function Dashboard() {
             本日の予約スケジュール
           </h2>
 
-          {todayTreatments && todayTreatments.length > 0 ? (
+          {todaySchedule.length > 0 ? (
             <div className="grid gap-3">
-              {todayTreatments.map((t: any) => (
+              {todaySchedule.map((item) => {
+                if (item.kind === "room_rental") {
+                  const r = item.data;
+                  const startHm = r.start_time?.substring(0, 5) || "--:--";
+                  const endHm = r.end_time?.substring(0, 5) || "--:--";
+                  return (
+                    <div
+                      key={`rental-${r.id}`}
+                      className="bg-purple-50/70 rounded-xl border border-purple-200 shadow-sm overflow-hidden"
+                    >
+                      <div className="flex items-stretch">
+                        <div className="w-20 sm:w-24 bg-purple-100/80 flex flex-col items-center justify-center border-r border-purple-200 py-3.5 px-1">
+                          <span className="text-base sm:text-lg font-black text-purple-800 font-mono leading-tight">
+                            {startHm}
+                          </span>
+                          <span className="text-[11px] font-bold text-purple-600 font-mono leading-tight">
+                            〜{endHm}
+                          </span>
+                        </div>
+                        <div className="flex-1 px-4 py-3 flex items-center justify-between min-w-0">
+                          <div className="flex flex-col gap-1 min-w-0">
+                            <div className="flex items-center gap-2">
+                              <Building2 className="w-4 h-4 text-purple-600 shrink-0" />
+                              <h3 className="text-base sm:text-lg font-black text-purple-900 truncate">
+                                箱貸し
+                              </h3>
+                            </div>
+                            <span className="text-xs font-bold font-mono text-purple-700">
+                              {startHm}〜{endHm}
+                            </span>
+                          </div>
+                          <LoadingLink
+                            href="/treatments"
+                            className="shrink-0 ml-4 inline-flex items-center justify-center bg-white hover:bg-purple-100 text-purple-700 border border-purple-300 px-3 py-2 rounded-lg font-black text-xs shadow-xs transition-all"
+                          >
+                            予定表へ
+                            <ChevronRight className="w-3.5 h-3.5 ml-0.5" />
+                          </LoadingLink>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
+                const t = item.data;
+                return (
                 <div
                   key={t.id}
                   className="bg-white rounded-xl border border-gray-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden group"
@@ -295,7 +360,8 @@ export default async function Dashboard() {
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <div className="bg-gray-50 rounded-2xl border-2 border-dashed border-gray-200 p-12 text-center">
