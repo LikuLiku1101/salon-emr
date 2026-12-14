@@ -142,7 +142,17 @@ export function LineChatPanel({
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const lastCountRef = useRef(initialCached?.messages.length || 0);
+
+  // 入力量に応じて3段〜最大6段まで自動で高さを調整
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const nextHeight = Math.min(Math.max(el.scrollHeight, 76), 156);
+    el.style.height = `${nextHeight}px`;
+  }, [inputText, isOpen]);
 
   const scrollToBottom = useCallback((smooth = false) => {
     const el = scrollRef.current;
@@ -683,7 +693,8 @@ export function LineChatPanel({
                 </button>
 
                 <textarea
-                  rows={1}
+                  ref={textareaRef}
+                  rows={3}
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
                   onKeyDown={(e) => {
@@ -693,7 +704,7 @@ export function LineChatPanel({
                     }
                   }}
                   placeholder="メッセージを入力...（送信ボタンで即送信）"
-                  className="flex-1 resize-none rounded-2xl bg-slate-100 border border-slate-200 px-3.5 py-2 text-sm text-gray-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#06C755]/40 focus:bg-white max-h-28 min-h-[38px]"
+                  className="flex-1 resize-none rounded-2xl bg-slate-100 border border-slate-200 px-3.5 py-2 text-sm leading-relaxed text-gray-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#06C755]/40 focus:bg-white min-h-[76px] max-h-[156px] overflow-y-auto"
                 />
 
                 <Button
