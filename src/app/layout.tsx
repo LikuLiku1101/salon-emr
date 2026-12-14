@@ -18,6 +18,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://salon-emr.vercel.app"),
   title: "SHINE管理",
   description: "脱毛サロン向け 電子カルテ＆店舗管理システム",
   icons: {
