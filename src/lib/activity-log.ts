@@ -136,7 +136,7 @@ export async function getRecentStaffActivityLogs(limit = 30): Promise<{
       .from("line_messages")
       .select("id, customer_id, line_user_id, content, sender_name, sender_staff_id, created_at")
       .eq("direction", "outgoing")
-      .neq("message_type", "blocked")
+      .not("message_type", "in", "(blocked,unanswered_reminder,resolved)")
       .not("sender_staff_id", "is", null)
       .gte("created_at", sinceIso)
       .order("created_at", { ascending: false })

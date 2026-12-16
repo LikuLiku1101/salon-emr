@@ -88,7 +88,7 @@ export async function getRecentDashboardNotices(limit = 10): Promise<DashboardNo
     admin
       .from("line_messages")
       .select("id, line_user_id, customer_id, direction, message_type, content, sender_name, created_at")
-      .neq("message_type", "blocked")
+      .not("message_type", "in", "(blocked,unanswered_reminder,resolved)")
       .gte("created_at", sinceIso)
       .order("created_at", { ascending: false })
       .limit(40),

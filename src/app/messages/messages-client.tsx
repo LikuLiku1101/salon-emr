@@ -30,6 +30,8 @@ interface LineThread {
   last_direction: string;
   last_message_at: string;
   unread_count: number;
+  needs_reply?: boolean;
+  unanswered_hours?: number | null;
 }
 
 interface BlockedLineUser {
@@ -359,13 +361,17 @@ export function MessagesClient({
                 filteredThreads.map((t) => {
                   const isSelected = t.line_user_id === selectedLineUserId;
                   const isBusy = isDeletingId === t.line_user_id;
+                  const isOverdue12h =
+                    Boolean(t.needs_reply) && (t.unanswered_hours ?? 0) >= 12;
                   return (
                     <div
                       key={t.line_user_id}
                       onClick={() => handleSelectThread(t.line_user_id)}
                       className={cn(
                         "w-full text-left px-3.5 py-3 flex items-center gap-3 transition-colors hover:bg-slate-50 cursor-pointer group",
-                        isSelected && "bg-emerald-50/70"
+                        isSelected
+                          ? "bg-emerald-50/70"
+                          : isOverdue12h && "bg-orange-50/50 hover:bg-orange-50/80"
                       )}
                     >
                       <div
@@ -393,6 +399,21 @@ export function MessagesClient({
                                 未連携
                               </Badge>
                             )}
+                            {isOverdue12h ? (
+                              <Badge
+                                variant="outline"
+                                className="text-[9px] px-1.5 py-0 h-4 border-orange-300 text-orange-700 bg-orange-100 font-black shrink-0"
+                              >
+                                要返信 {t.unanswered_hours}h
+                              </Badge>
+                            ) : t.needs_reply ? (
+                              <Badge
+                                variant="outline"
+                                className="text-[9px] px-1 py-0 h-4 border-sky-200 text-sky-700 bg-sky-50 font-bold shrink-0"
+                              >
+                                未返信
+                              </Badge>
+                            ) : null}
                           </div>
                           <span className="text-[10px] font-bold text-slate-400 shrink-0 tabular-nums">
                             {formatThreadTime(t.last_message_at)}

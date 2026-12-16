@@ -134,11 +134,24 @@ export async function GET(request: Request) {
       staffReminderResult = { error: staffErr.message };
     }
 
+    // 4. フェイルセーフ：12時間以上未返信のLINE問い合わせチェック
+    let unansweredLineResult: any = null;
+    try {
+      const { checkAndSendUnansweredLineReminders } = await import(
+        "@/lib/unanswered-line-reminders"
+      );
+      unansweredLineResult = await checkAndSendUnansweredLineReminders();
+    } catch (unansweredErr: any) {
+      console.error("Unanswered LINE reminder error:", unansweredErr);
+      unansweredLineResult = { error: unansweredErr?.message };
+    }
+
     return NextResponse.json({
       success: true,
       processed: results.length,
       details: results,
       staffTomorrowReminders: staffReminderResult,
+      unansweredLine: unansweredLineResult,
     });
   } catch (error: any) {
     console.error('Cron Error:', error);

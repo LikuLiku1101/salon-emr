@@ -15,6 +15,8 @@ import {
   X,
   History,
   Calendar,
+  CheckCircle2,
+  AlertCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -137,6 +139,7 @@ export function LineChatPanel({
 
   const [inputText, setInputText] = useState("");
   const [isSending, setIsSending] = useState(false);
+  const [isResolving, setIsResolving] = useState(false);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
 
@@ -383,6 +386,49 @@ export function LineChatPanel({
     }
   };
 
+  const handleMarkResolved = async () => {
+    if ((!resolvedLineUserId && !resolvedCustomerId) || isResolving) return;
+    setIsResolving(true);
+    try {
+      const res = await fetch("/api/line/messages", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "resolve",
+          customerId: resolvedCustomerId,
+          lineUserId: resolvedLineUserId,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        toast.error(data.error || "対応済みの更新に失敗しました");
+        return;
+      }
+      toast.success("対応済みにしました（未返信リマインドを停止しました）");
+      await fetchMessages({ silent: true, markRead: true });
+      onMessageSent?.();
+    } catch (err) {
+      console.error("Failed to mark resolved:", err);
+      toast.error("対応済みの更新中にエラーが発生しました");
+    } finally {
+      setIsResolving(false);
+    }
+  };
+
+  const latestMessage = messages.length > 0 ? messages[messages.length - 1] : null;
+  const needsReply = latestMessage?.direction === "incoming";
+  const unansweredHours =
+    needsReply && latestMessage?.created_at
+      ? Math.max(
+          0,
+          Math.floor(
+            (Date.now() - new Date(latestMessage.created_at).getTime()) /
+              (60 * 60 * 1000)
+          )
+        )
+      : 0;
+  const isOverdue12h = needsReply && unansweredHours >= 12;
+
   const initialChar = (customerName || "様").trim().charAt(0) || "L";
   const displayNameWithHonorific = `${customerName}${
     customerName.includes("未連携") ? "" : " 様"
@@ -564,6 +610,7 @@ export function LineChatPanel({
                     const prev = idx > 0 ? toJstParts(messages[idx - 1].created_at) : null;
                     const showDateDivider = !prev || prev.dateKey !== curr.dateKey;
                     const isOutgoing = msg.direction === "outgoing";
+                    const isResolvedMarker = msg.message_type === "resolved";
                     const isSticker = msg.message_type === "sticker" && Boolean(msg.media_url);
                     const isImage = msg.message_type === "image" && Boolean(msg.media_url);
                     const isFlexPdf = msg.message_type === "flex" && Boolean(msg.media_url);
@@ -578,7 +625,14 @@ export function LineChatPanel({
                           </div>
                         )}
 
-                        {isOutgoing ? (
+                        {isResolvedMarker ? (
+                          <div className="flex justify-center my-1.5">
+                            <span className="inline-flex items-center gap-1 bg-white/85 text-emerald-700 border border-emerald-200/80 text-[10px] font-bold px-3 py-1 rounded-full shadow-2xs">
+                              <CheckCircle2 className="w-3 h-3 shrink-0" />
+                              {msg.sender_name || "スタッフ"} が対応済みにしました（{curr.timeLabel}）
+                            </span>
+                          </div>
+                        ) : isOutgoing ? (
                           /* 店舗・スタッフ側（右・LINEグリーン） */
                           <div className="flex flex-col items-end">
                             {msg.sender_name && (
@@ -668,6 +722,48 @@ export function LineChatPanel({
                   })
                 )}
               </div>
+
+              {/* 未返信時の「対応済み（返信不要）」バー */}
+              {needsReply && (
+                <div
+                  className={cn(
+                    "px-3 py-2 border-t flex items-center justify-between gap-2 text-xs",
+                    isOverdue12h
+                      ? "bg-orange-50 border-orange-200 text-orange-800"
+                      : "bg-slate-50 border-slate-200 text-slate-600"
+                  )}
+                >
+                  <div className="flex items-center gap-1.5 min-w-0 font-bold text-[11px]">
+                    {isOverdue12h ? (
+                      <>
+                        <AlertCircle className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+                        <span className="truncate">
+                          未返信（{unansweredHours}時間経過・リマインド対象）
+                        </span>
+                      </>
+                    ) : (
+                      <span className="truncate">
+                        返信不要のメッセージ（了解・スタンプ等）の場合は対応済みにできます
+                      </span>
+                    )}
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={isResolving || isSending}
+                    onClick={handleMarkResolved}
+                    className="h-7 px-2.5 text-[11px] font-black bg-white border-emerald-300 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 shrink-0"
+                  >
+                    {isResolving ? (
+                      <Loader2 className="w-3 h-3 animate-spin mr-1" />
+                    ) : (
+                      <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
+                    )}
+                    対応済み
+                  </Button>
+                </div>
+              )}
 
               {/* 入力フッター（LINE風） */}
               <div className="bg-white border-t border-slate-200 px-3 py-2.5 flex items-end gap-2">

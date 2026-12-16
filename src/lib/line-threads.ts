@@ -9,6 +9,8 @@ export interface LineThreadSummary {
   last_direction: string;
   last_message_at: string;
   unread_count: number;
+  needs_reply: boolean;
+  unanswered_hours: number | null;
 }
 
 export interface BlockedLineUserSummary {
@@ -33,8 +35,9 @@ export async function getLineThreadsData(): Promise<{
     admin
       .from("line_messages")
       .select("line_user_id, customer_id, direction, message_type, content, sender_name, is_read, created_at")
+      .neq("message_type", "unanswered_reminder")
       .order("created_at", { ascending: false })
-      .limit(350),
+      .limit(400),
     admin
       .from("customers")
       .select("id, name, line_user_id")
@@ -71,19 +74,28 @@ export async function getLineThreadsData(): Promise<{
     }
   }
 
-  const threadMap = new Map<string, LineThreadSummary>();
+  const nowMs = Date.now();
+  const threadMap = new Map<string, LineThreadSummary & { _resolvedOnly?: boolean }>();
   let totalUnread = 0;
 
   for (const m of messages || []) {
     const uid = m.line_user_id;
-    if (m.message_type === "blocked" || blockedMap.has(uid)) continue;
+    if (m.message_type === "blocked" || m.message_type === "unanswered_reminder" || blockedMap.has(uid)) {
+      continue;
+    }
 
     const matched = customerByLineId.get(uid);
+    const isResolvedMarker = m.message_type === "resolved";
     const isUnread = m.direction === "incoming" && !m.is_read;
     if (isUnread) totalUnread += 1;
 
     const existing = threadMap.get(uid);
     if (!existing) {
+      const needsReply = m.direction === "incoming";
+      const elapsedHours = needsReply
+        ? Math.max(0, Math.floor((nowMs - new Date(m.created_at).getTime()) / (60 * 60 * 1000)))
+        : null;
+
       threadMap.set(uid, {
         line_user_id: uid,
         customer_id: matched?.id || m.customer_id || null,
@@ -91,13 +103,26 @@ export async function getLineThreadsData(): Promise<{
           matched?.name ||
           (m.direction === "incoming" && m.sender_name ? m.sender_name : "LINEユーザー（未連携）"),
         is_linked: Boolean(matched),
-        last_message: m.content || (m.message_type === "image" ? "[画像]" : "[メッセージ]"),
+        last_message: isResolvedMarker
+          ? "対応済み"
+          : m.content || (m.message_type === "image" ? "[画像]" : "[メッセージ]"),
         last_direction: m.direction,
         last_message_at: m.created_at,
         unread_count: isUnread ? 1 : 0,
+        needs_reply: needsReply,
+        unanswered_hours: elapsedHours,
+        _resolvedOnly: isResolvedMarker,
       });
     } else {
       if (isUnread) existing.unread_count += 1;
+      // 先頭が「対応済み」マーカーだった場合、直前の実メッセージ内容をプレビューに補完
+      if (existing._resolvedOnly && !isResolvedMarker) {
+        existing.last_message =
+          m.content || (m.message_type === "image" ? "[画像]" : "[メッセージ]");
+        existing.last_direction = m.direction;
+        existing.last_message_at = m.created_at;
+        existing._resolvedOnly = false;
+      }
       if (
         !existing.is_linked &&
         existing.display_name === "LINEユーザー（未連携）" &&
@@ -109,8 +134,12 @@ export async function getLineThreadsData(): Promise<{
     }
   }
 
+  const threads: LineThreadSummary[] = Array.from(threadMap.values()).map(
+    ({ _resolvedOnly: _, ...rest }) => rest
+  );
+
   return {
-    threads: Array.from(threadMap.values()),
+    threads,
     blockedUsers: Array.from(blockedMap.values()),
     totalUnread,
     tableMissing: false,

@@ -1,0 +1,16 @@
+name: Unanswered LINE Reminder (Hourly)
+
+on:
+  schedule:
+    # 毎時05分にチェック（API側で日本時間 22:00〜07:59 の深夜帯は自動スキップ）
+    - cron: "5 * * * *"
+  workflow_dispatch:
+
+jobs:
+  check-unanswered-line:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger unanswered LINE reminder endpoint
+        run: |
+          curl -fsS --max-time 30 "https://salon-emr.vercel.app/api/cron/unanswered-line"
+          echo ""

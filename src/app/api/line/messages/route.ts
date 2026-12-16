@@ -205,7 +205,7 @@ export async function GET(request: Request) {
         .from("line_messages")
         .select("id, line_user_id, customer_id, direction, message_type, content, media_url, sender_name, sender_staff_id, is_read, created_at")
         .eq("line_user_id", lineUserId)
-        .neq("message_type", "blocked")
+        .not("message_type", "in", "(blocked,unanswered_reminder)")
         .order("created_at", { ascending: false })
         .limit(120),
       resolvedCustId
@@ -366,6 +366,95 @@ export async function POST(request: Request) {
     console.error("[API /api/line/messages POST] Error:", error);
     return NextResponse.json(
       { success: false, error: error?.message || "LINE送信に失敗しました" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+
+    if (!user?.email) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const body = await request.json();
+    const action: string = body?.action || "";
+    const customerId: string | null = body?.customerId || null;
+    let lineUserId: string | null = body?.lineUserId || null;
+
+    if (action !== "resolve") {
+      return NextResponse.json(
+        { success: false, error: "不正な操作です" },
+        { status: 400 }
+      );
+    }
+
+    const admin = createAdminClient();
+
+    if (!lineUserId && customerId) {
+      const { data: cust } = await admin
+        .from("customers")
+        .select("line_user_id")
+        .eq("id", customerId)
+        .maybeSingle();
+      lineUserId = cust?.line_user_id || null;
+    }
+
+    if (!lineUserId) {
+      return NextResponse.json(
+        { success: false, error: "lineUserId が必要です" },
+        { status: 400 }
+      );
+    }
+
+    const { data: staff } = await admin
+      .from("staff")
+      .select("id, name")
+      .eq("email", user.email)
+      .maybeSingle();
+
+    let resolvedCustomerId = customerId;
+    if (!resolvedCustomerId) {
+      const { data: cust } = await admin
+        .from("customers")
+        .select("id")
+        .eq("line_user_id", lineUserId)
+        .maybeSingle();
+      resolvedCustomerId = cust?.id || null;
+    }
+
+    // 対応済みマーカーを保存（未返信リマインド対象から外す）
+    const { error: insertErr } = await admin.from("line_messages").insert({
+      line_user_id: lineUserId,
+      customer_id: resolvedCustomerId,
+      direction: "outgoing",
+      message_type: "resolved",
+      content: "[対応済み（返信不要）]",
+      sender_name: staff?.name || "スタッフ",
+      sender_staff_id: staff?.id || null,
+      is_read: true,
+    });
+
+    if (insertErr) throw insertErr;
+
+    // あわせて未読の受信メッセージを既読にする
+    await admin
+      .from("line_messages")
+      .update({ is_read: true })
+      .eq("line_user_id", lineUserId)
+      .eq("direction", "incoming")
+      .eq("is_read", false);
+
+    return NextResponse.json({ success: true });
+  } catch (error: any) {
+    console.error("[API /api/line/messages PATCH] Error:", error);
+    return NextResponse.json(
+      { success: false, error: error?.message || "対応済みの更新に失敗しました" },
       { status: 500 }
     );
   }
