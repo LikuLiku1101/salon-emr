@@ -6,6 +6,35 @@ export interface PushPayload {
   body: string;
   url?: string;
   tag?: string;
+  badgeCount?: number;
+}
+
+/**
+ * 現在の未読LINE件数（ブロック済み除外）を取得してホーム画面バッジ件数に使う
+ */
+export async function getUnreadLineCount(): Promise<number> {
+  try {
+    const supabase = createAdminClient();
+    const [{ data: unreadRows, error }, { data: blockedRows }] = await Promise.all([
+      supabase
+        .from("line_messages")
+        .select("line_user_id")
+        .eq("direction", "incoming")
+        .eq("is_read", false),
+      supabase
+        .from("line_messages")
+        .select("line_user_id")
+        .eq("message_type", "blocked"),
+    ]);
+
+    if (error || !unreadRows) return 0;
+    const blockedSet = new Set(
+      (blockedRows || []).map((r) => r.line_user_id).filter(Boolean)
+    );
+    return unreadRows.filter((r) => !blockedSet.has(r.line_user_id)).length;
+  } catch {
+    return 0;
+  }
 }
 
 let vapidConfigured = false;
@@ -49,11 +78,17 @@ export async function sendPushToStaffIds(staffIds: string[], payload: PushPayloa
     return { sent: 0, failed: 0 };
   }
 
+  const resolvedBadgeCount =
+    typeof payload.badgeCount === "number"
+      ? payload.badgeCount
+      : await getUnreadLineCount();
+
   const message = JSON.stringify({
     title: payload.title,
     body: payload.body,
     url: payload.url || "/",
-    tag: payload.tag || `shine-${Date.now()}`,
+    tag: payload.tag || `shine-notification-${Date.now()}`,
+    ...(resolvedBadgeCount > 0 ? { badgeCount: resolvedBadgeCount } : {}),
   });
 
   let sent = 0;

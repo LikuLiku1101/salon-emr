@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { LayoutDashboard, Users, CalendarDays, User, LogOut, TrendingUp, FileText, MessageCircle } from "lucide-react";
 import { logout } from "@/app/login/actions";
 import { PushNotificationButton } from "@/components/push-notification-button";
+import { syncAppBadge, UNREAD_SYNC_EVENT } from "@/lib/app-badge";
 
 const navItems = [
   { name: "ダッシュボード", href: "/", icon: LayoutDashboard },
@@ -22,6 +23,12 @@ export function MainNav({ staffName }: { staffName?: string }) {
 
   useEffect(() => {
     let active = true;
+    const applyUnread = (count: number) => {
+      if (!active) return;
+      setLineUnread(count);
+      syncAppBadge(count);
+    };
+
     const fetchUnread = async () => {
       try {
         const res = await fetch("/api/line/messages?mode=unreadCount", {
@@ -29,11 +36,36 @@ export function MainNav({ staffName }: { staffName?: string }) {
         });
         if (!res.ok) return;
         const data = await res.json();
-        if (active && typeof data?.unreadCount === "number") {
-          setLineUnread(data.unreadCount);
+        if (typeof data?.unreadCount === "number") {
+          applyUnread(data.unreadCount);
         }
       } catch {
         // サイレント無視
+      }
+    };
+
+    const onUnreadSync = (event: Event) => {
+      const custom = event as CustomEvent<{ count?: number }>;
+      if (typeof custom.detail?.count === "number") {
+        applyUnread(custom.detail.count);
+      } else {
+        fetchUnread();
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        fetchUnread();
+      }
+    };
+
+    const onSwMessage = (event: MessageEvent) => {
+      if (event.data?.type === "SHINE_PUSH_RECEIVED") {
+        if (typeof event.data.badgeCount === "number") {
+          applyUnread(event.data.badgeCount);
+        } else {
+          fetchUnread();
+        }
       }
     };
 
@@ -43,9 +75,21 @@ export function MainNav({ staffName }: { staffName?: string }) {
         fetchUnread();
       }
     }, 60000);
+
+    window.addEventListener(UNREAD_SYNC_EVENT, onUnreadSync);
+    document.addEventListener("visibilitychange", onVisibility);
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.addEventListener("message", onSwMessage);
+    }
+
     return () => {
       active = false;
       clearInterval(timer);
+      window.removeEventListener(UNREAD_SYNC_EVENT, onUnreadSync);
+      document.removeEventListener("visibilitychange", onVisibility);
+      if ("serviceWorker" in navigator) {
+        navigator.serviceWorker.removeEventListener("message", onSwMessage);
+      }
     };
   }, [pathname]);
 

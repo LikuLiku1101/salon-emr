@@ -14,6 +14,7 @@ self.addEventListener("push", (event) => {
     body: "新しい通知があります",
     url: "/",
     tag: "shine-notification",
+    badgeCount: undefined,
   };
 
   try {
@@ -34,7 +35,39 @@ self.addEventListener("push", (event) => {
     },
   };
 
-  event.waitUntil(self.registration.showNotification(payload.title, options));
+  const notificationPromise = self.registration.showNotification(payload.title, options);
+
+  // iPhone (iOS 16.4+ PWA) / 対応ブラウザ向けにホーム画面アイコンへ赤い数字バッジを設定
+  let badgePromise = Promise.resolve();
+  if (
+    self.navigator &&
+    typeof self.navigator.setAppBadge === "function" &&
+    typeof payload.badgeCount === "number"
+  ) {
+    badgePromise =
+      payload.badgeCount > 0
+        ? self.navigator.setAppBadge(payload.badgeCount).catch(() => {})
+        : typeof self.navigator.clearAppBadge === "function"
+          ? self.navigator.clearAppBadge().catch(() => {})
+          : Promise.resolve();
+  }
+
+  // アプリを開いているタブがあれば未読数を即時反映
+  const notifyClientsPromise = self.clients
+    .matchAll({ type: "window", includeUncontrolled: true })
+    .then((clientList) => {
+      for (const client of clientList) {
+        client.postMessage({
+          type: "SHINE_PUSH_RECEIVED",
+          badgeCount: typeof payload.badgeCount === "number" ? payload.badgeCount : undefined,
+        });
+      }
+    })
+    .catch(() => {});
+
+  event.waitUntil(
+    Promise.all([notificationPromise, badgePromise, notifyClientsPromise])
+  );
 });
 
 self.addEventListener("notificationclick", (event) => {

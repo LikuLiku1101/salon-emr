@@ -4,6 +4,7 @@ import { hasFreshAccessToken } from "@/utils/supabase/token-check";
 import { sendLineMessage, sendLineImageMessage } from "@/lib/line";
 import { logStaffActivity } from "@/lib/activity-log";
 import { getLineThreadsData } from "@/lib/line-threads";
+import { getUnreadLineCount } from "@/lib/push";
 
 export interface TreatmentBrief {
   id: string;
@@ -129,17 +130,8 @@ export async function GET(request: Request) {
 
     // 1. 未読総数のみ返す軽量モード
     if (mode === "unreadCount") {
-      const { count, error } = await admin
-        .from("line_messages")
-        .select("id", { count: "exact", head: true })
-        .eq("direction", "incoming")
-        .eq("is_read", false);
-
-      if (error) {
-        // テーブル未作成時などは 0 を返して画面を壊さない
-        return NextResponse.json({ success: true, unreadCount: 0, tableMissing: true });
-      }
-      return NextResponse.json({ success: true, unreadCount: count || 0 });
+      const unreadCount = await getUnreadLineCount();
+      return NextResponse.json({ success: true, unreadCount });
     }
 
     // 2. トーク一覧（スレッド一覧）モード
@@ -233,11 +225,13 @@ export async function GET(request: Request) {
       .filter((m) => m.direction === "incoming" && !m.is_read)
       .map((m) => m.id);
 
+    let totalUnread: number | undefined = undefined;
     if (markRead && unreadIds.length > 0) {
       await admin
         .from("line_messages")
         .update({ is_read: true })
         .in("id", unreadIds);
+      totalUnread = await getUnreadLineCount();
     }
 
     return NextResponse.json({
@@ -246,6 +240,7 @@ export async function GET(request: Request) {
       customer,
       messages,
       unreadCount: markRead ? 0 : unreadIds.length,
+      ...(typeof totalUnread === "number" ? { totalUnread } : {}),
       lastTreatment: treatmentSummary.lastTreatment,
       nextTreatment: treatmentSummary.nextTreatment,
     });
@@ -361,7 +356,9 @@ export async function POST(request: Request) {
       actor: staff ? { id: staff.id, name: staff.name } : undefined,
     });
 
-    return NextResponse.json({ success: true });
+    const totalUnread = await getUnreadLineCount();
+
+    return NextResponse.json({ success: true, totalUnread });
   } catch (error: any) {
     console.error("[API /api/line/messages POST] Error:", error);
     return NextResponse.json(
@@ -450,7 +447,9 @@ export async function PATCH(request: Request) {
       .eq("direction", "incoming")
       .eq("is_read", false);
 
-    return NextResponse.json({ success: true });
+    const totalUnread = await getUnreadLineCount();
+
+    return NextResponse.json({ success: true, totalUnread });
   } catch (error: any) {
     console.error("[API /api/line/messages PATCH] Error:", error);
     return NextResponse.json(

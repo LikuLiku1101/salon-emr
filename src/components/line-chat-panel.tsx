@@ -24,6 +24,7 @@ import { LoadingLink } from "@/components/loading-link";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { createClient } from "@/utils/supabase/client";
+import { dispatchUnreadSync } from "@/lib/app-badge";
 
 export interface LineChatMessage {
   id: string;
@@ -216,6 +217,10 @@ export function LineChatPanel({
         setUnreadCount(nextUnread);
         onUnreadChange?.(nextUnread);
 
+        if (typeof data.totalUnread === "number") {
+          dispatchUnreadSync(data.totalUnread);
+        }
+
         if (nextMessages.length > lastCountRef.current) {
           const wasEmpty = lastCountRef.current === 0;
           lastCountRef.current = nextMessages.length;
@@ -296,6 +301,30 @@ export function LineChatPanel({
     const trimmed = inputText.trim();
     if (!trimmed || isSending) return;
 
+    // 体感0秒化：送信ボタンを押した瞬間に吹き出しを即表示＆入力欄をクリア
+    const optimisticId = `optimistic-${Date.now()}`;
+    const optimisticMessage: LineChatMessage = {
+      id: optimisticId,
+      line_user_id: resolvedLineUserId || "",
+      customer_id: resolvedCustomerId,
+      direction: "outgoing",
+      message_type: "text",
+      content: trimmed,
+      media_url: null,
+      sender_name: "送信中...",
+      sender_staff_id: null,
+      is_read: true,
+      created_at: new Date().toISOString(),
+    };
+
+    setInputText("");
+    setMessages((prev) => {
+      const next = [...prev, optimisticMessage];
+      lastCountRef.current = next.length;
+      return next;
+    });
+    setTimeout(() => scrollToBottom(true), 20);
+
     setIsSending(true);
     try {
       const res = await fetch("/api/line/messages", {
@@ -309,16 +338,23 @@ export function LineChatPanel({
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
+        // 送信失敗時は仮吹き出しを取り消して入力内容を復元
+        setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+        setInputText((curr) => (curr ? curr : trimmed));
         toast.error(data.error || "LINE送信に失敗しました");
         return;
       }
 
-      setInputText("");
+      if (typeof data.totalUnread === "number") {
+        dispatchUnreadSync(data.totalUnread);
+      }
       await fetchMessages({ silent: true, markRead: true });
-      setTimeout(() => scrollToBottom(true), 60);
+      setTimeout(() => scrollToBottom(true), 40);
       onMessageSent?.();
     } catch (err) {
       console.error("handleSendText error:", err);
+      setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
+      setInputText((curr) => (curr ? curr : trimmed));
       toast.error("送信中にエラーが発生しました");
     } finally {
       setIsSending(false);
@@ -375,6 +411,9 @@ export function LineChatPanel({
       }
 
       toast.success("画像をLINEで送信しました");
+      if (typeof data.totalUnread === "number") {
+        dispatchUnreadSync(data.totalUnread);
+      }
       await fetchMessages({ silent: true, markRead: true });
       setTimeout(() => scrollToBottom(true), 60);
       onMessageSent?.();
@@ -403,6 +442,9 @@ export function LineChatPanel({
       if (!res.ok || !data.success) {
         toast.error(data.error || "対応済みの更新に失敗しました");
         return;
+      }
+      if (typeof data.totalUnread === "number") {
+        dispatchUnreadSync(data.totalUnread);
       }
       toast.success("対応済みにしました（未返信リマインドを停止しました）");
       await fetchMessages({ silent: true, markRead: true });

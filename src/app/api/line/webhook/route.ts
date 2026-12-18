@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { createAdminClient } from "@/utils/supabase/server";
-import { sendPushToStaffIds } from "@/lib/push";
+import { sendPushToStaffIds, getUnreadLineCount } from "@/lib/push";
 
 function verifyLineSignature(rawBody: string, signature: string | null): boolean {
   const secret = process.env.LINE_CHANNEL_SECRET;
@@ -282,11 +282,14 @@ export async function POST(request: Request) {
           ? `/customers/${customer.id}#line-chat`
           : `/messages?lineUserId=${encodeURIComponent(lineUserId)}`;
 
+        const unreadCount = await getUnreadLineCount();
+
         await sendPushToStaffIds(recipientStaffIds, {
           title: `LINE受信：${senderLabel}`,
           body: preview || "新しいメッセージが届きました",
           url: targetUrl,
           tag: `shine-line-in-${lineUserId}`,
+          badgeCount: Math.max(1, unreadCount),
         });
       } catch (pushErr) {
         console.error("[LINE Webhook] Push notification failed:", pushErr);

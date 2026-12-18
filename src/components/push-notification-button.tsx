@@ -57,6 +57,8 @@ export function PushNotificationButton() {
       try {
         const reg = await navigator.serviceWorker.getRegistration("/sw.js");
         if (!reg) return;
+        // 新しい sw.js（ホーム画面バッジ対応等）を既存端末へ自動反映
+        reg.update().catch(() => {});
         const sub = await reg.pushManager.getSubscription();
         if (sub) {
           setIsSubscribed(true);

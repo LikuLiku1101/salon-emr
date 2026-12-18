@@ -1,5 +1,5 @@
 import { createAdminClient } from "@/utils/supabase/server";
-import { sendPushToStaffIds } from "@/lib/push";
+import { sendPushToStaffIds, getUnreadLineCount } from "@/lib/push";
 
 const TWELVE_HOURS_MS = 12 * 60 * 60 * 1000;
 const LOOKBACK_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
@@ -272,11 +272,14 @@ export async function checkAndSendUnansweredLineReminders(options?: {
       ? `担当：${assignedStaff.name}`
       : "担当未定・全員通知";
 
+    const unreadCount = await getUnreadLineCount();
+
     const pushRes = await sendPushToStaffIds(recipientIds, {
       title: `⚠️ LINE未返信（${elapsedLabel}経過）`,
       body: `${customerLabel}（${routingLabel}）\n「${preview}」`,
       url: targetUrl,
       tag: `shine-unanswered-${state.lineUserId}-${Math.floor(nowMs / (60 * 60 * 1000))}`,
+      badgeCount: Math.max(1, unreadCount),
     });
 
     if (pushRes.sent > 0) {
