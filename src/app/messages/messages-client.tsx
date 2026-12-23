@@ -13,10 +13,21 @@ import {
   Trash2,
   Ban,
   ShieldCheck,
+  Users,
+  Link2,
+  Check,
+  Sparkles,
+  Send,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { LineChatPanel } from "@/components/line-chat-panel";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -38,6 +49,25 @@ interface BlockedLineUser {
   line_user_id: string;
   display_name: string;
   blocked_at: string;
+}
+
+interface LineFollowerItem {
+  line_user_id: string;
+  display_name: string;
+  picture_url: string | null;
+  is_linked: boolean;
+  linked_customer_id: string | null;
+  linked_customer_name: string | null;
+  suggested_customer_id: string | null;
+  suggested_customer_name: string | null;
+}
+
+interface CustomerOption {
+  id: string;
+  name: string;
+  name_kana: string | null;
+  phone: string | null;
+  line_user_id: string | null;
 }
 
 function formatThreadTime(iso: string) {
@@ -80,6 +110,27 @@ export function MessagesClient({
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isDeletingId, setIsDeletingId] = useState<string | null>(null);
   const [tableMissing, setTableMissing] = useState(initialTableMissing);
+
+  // 履歴0件の友だちを選んだとき用の表示情報
+  const [adHocThread, setAdHocThread] = useState<LineThread | null>(null);
+
+  // 公式LINE友だち一覧モーダル
+  const [followersOpen, setFollowersOpen] = useState(false);
+  const [followers, setFollowers] = useState<LineFollowerItem[]>([]);
+  const [customerOptions, setCustomerOptions] = useState<CustomerOption[]>([]);
+  const [followersLoading, setFollowersLoading] = useState(false);
+  const [followersError, setFollowersError] = useState<string | null>(null);
+  const [followerSearch, setFollowerSearch] = useState("");
+  const [followerFilter, setFollowerFilter] = useState<"all" | "unlinked" | "linked">("all");
+
+  // 顧客紐づけモーダル
+  const [linkingTarget, setLinkingTarget] = useState<{
+    line_user_id: string;
+    display_name: string;
+    suggested_customer_id?: string | null;
+  } | null>(null);
+  const [customerSearch, setCustomerSearch] = useState("");
+  const [isLinkingId, setIsLinkingId] = useState<string | null>(null);
 
   const fetchThreads = useCallback(async (silent = false) => {
     if (!silent) setIsRefreshing(true);
@@ -135,21 +186,184 @@ export function MessagesClient({
     );
   }, [threads, searchQuery]);
 
+  const fetchFollowers = useCallback(async (forceRefresh = false) => {
+    setFollowersLoading(true);
+    setFollowersError(null);
+    try {
+      const url = forceRefresh ? "/api/line/followers?refresh=1" : "/api/line/followers";
+      const res = await fetch(url, { cache: "no-store" });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        setFollowersError(data.error || "友だち一覧の取得に失敗しました");
+        return;
+      }
+      setFollowers(data.followers || []);
+      setCustomerOptions(data.customers || []);
+    } catch (err) {
+      console.error("Failed to fetch LINE followers:", err);
+      setFollowersError("友だち一覧の取得中にエラーが発生しました");
+    } finally {
+      setFollowersLoading(false);
+    }
+  }, []);
+
+  const openFollowersModal = () => {
+    setFollowersOpen(true);
+    if (followers.length === 0) {
+      fetchFollowers(false);
+    }
+  };
+
+  const openLinkModalFor = (target: {
+    line_user_id: string;
+    display_name: string;
+    suggested_customer_id?: string | null;
+  }) => {
+    setLinkingTarget(target);
+    setCustomerSearch("");
+    if (customerOptions.length === 0) {
+      fetchFollowers(false);
+    }
+  };
+
+  const handleLinkCustomer = async (lineUserId: string, customerId: string) => {
+    setIsLinkingId(customerId);
+    try {
+      const res = await fetch("/api/line/link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lineUserId, customerId }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        toast.error(data.error || "紐づけに失敗しました");
+        return;
+      }
+
+      const linkedName: string = data.customer?.name || "お客様";
+      toast.success(`「${linkedName}」様とLINEを紐づけました`);
+
+      // ローカルの友だち・顧客・スレッド一覧を即時反映
+      setFollowers((prev) =>
+        prev.map((f) =>
+          f.line_user_id === lineUserId
+            ? {
+                ...f,
+                is_linked: true,
+                linked_customer_id: customerId,
+                linked_customer_name: linkedName,
+                suggested_customer_id: null,
+                suggested_customer_name: null,
+              }
+            : f
+        )
+      );
+      setCustomerOptions((prev) =>
+        prev.map((c) =>
+          c.id === customerId ? { ...c, line_user_id: lineUserId } : c
+        )
+      );
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.line_user_id === lineUserId
+            ? {
+                ...t,
+                customer_id: customerId,
+                display_name: linkedName,
+                is_linked: true,
+              }
+            : t
+        )
+      );
+      setAdHocThread((prev) =>
+        prev && prev.line_user_id === lineUserId
+          ? {
+              ...prev,
+              customer_id: customerId,
+              display_name: linkedName,
+              is_linked: true,
+            }
+          : prev
+      );
+      setLinkingTarget(null);
+      fetchThreads(true);
+    } catch (err) {
+      console.error("handleLinkCustomer error:", err);
+      toast.error("紐づけ処理中にエラーが発生しました");
+    } finally {
+      setIsLinkingId(null);
+    }
+  };
+
+  const handleStartChatWithFollower = (follower: LineFollowerItem) => {
+    setAdHocThread({
+      line_user_id: follower.line_user_id,
+      customer_id: follower.linked_customer_id,
+      display_name: follower.linked_customer_name || follower.display_name,
+      is_linked: follower.is_linked,
+      last_message: "",
+      last_direction: "outgoing",
+      last_message_at: new Date().toISOString(),
+      unread_count: 0,
+    });
+    setSelectedLineUserId(follower.line_user_id);
+    setFollowersOpen(false);
+  };
+
+  const filteredFollowers = useMemo(() => {
+    const q = followerSearch.trim().toLowerCase();
+    return followers.filter((f) => {
+      if (followerFilter === "unlinked" && f.is_linked) return false;
+      if (followerFilter === "linked" && !f.is_linked) return false;
+      if (!q) return true;
+      return (
+        f.display_name.toLowerCase().includes(q) ||
+        (f.linked_customer_name || "").toLowerCase().includes(q) ||
+        (f.suggested_customer_name || "").toLowerCase().includes(q)
+      );
+    });
+  }, [followers, followerSearch, followerFilter]);
+
+  const filteredCustomersForLink = useMemo(() => {
+    const q = customerSearch.trim().toLowerCase();
+    const list = customerOptions.filter((c) => {
+      if (!q) return true;
+      return (
+        c.name.toLowerCase().includes(q) ||
+        (c.name_kana || "").toLowerCase().includes(q) ||
+        (c.phone || "").replace(/[-\s]/g, "").includes(q.replace(/[-\s]/g, ""))
+      );
+    });
+    // 未連携＆一致候補を先頭に並べる
+    return [...list].sort((a, b) => {
+      const aSuggested = linkingTarget?.suggested_customer_id === a.id ? 0 : 1;
+      const bSuggested = linkingTarget?.suggested_customer_id === b.id ? 0 : 1;
+      if (aSuggested !== bSuggested) return aSuggested - bSuggested;
+      const aUnlinked = a.line_user_id ? 1 : 0;
+      const bUnlinked = b.line_user_id ? 1 : 0;
+      if (aUnlinked !== bUnlinked) return aUnlinked - bUnlinked;
+      return a.name.localeCompare(b.name, "ja");
+    });
+  }, [customerOptions, customerSearch, linkingTarget]);
+
   const activeThread = useMemo(() => {
     if (!selectedLineUserId) return null;
-    return (
-      threads.find((t) => t.line_user_id === selectedLineUserId) || {
-        line_user_id: selectedLineUserId,
-        customer_id: null,
-        display_name: "LINEユーザー",
-        is_linked: false,
-        last_message: "",
-        last_direction: "incoming",
-        last_message_at: new Date().toISOString(),
-        unread_count: 0,
-      }
-    );
-  }, [threads, selectedLineUserId]);
+    const found = threads.find((t) => t.line_user_id === selectedLineUserId);
+    if (found) return found;
+    if (adHocThread && adHocThread.line_user_id === selectedLineUserId) {
+      return adHocThread;
+    }
+    return {
+      line_user_id: selectedLineUserId,
+      customer_id: null,
+      display_name: "LINEユーザー",
+      is_linked: false,
+      last_message: "",
+      last_direction: "incoming",
+      last_message_at: new Date().toISOString(),
+      unread_count: 0,
+    };
+  }, [threads, selectedLineUserId, adHocThread]);
 
   const handleSelectThread = (uid: string) => {
     setSelectedLineUserId(uid);
@@ -244,7 +458,17 @@ export function MessagesClient({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              onClick={openFollowersModal}
+              className="bg-[#06C755] hover:bg-[#05b34c] text-white font-black text-xs shadow-xs"
+            >
+              <Users className="w-3.5 h-3.5 mr-1.5" />
+              公式LINE友だちから連絡
+            </Button>
+
             {blockedUsers.length > 0 && (
               <Button
                 type="button"
@@ -489,9 +713,21 @@ export function MessagesClient({
                         <ExternalLink className="w-3 h-3" />
                       </Link>
                     ) : (
-                      <span className="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg">
-                        ※未連携ユーザー
-                      </span>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          openLinkModalFor({
+                            line_user_id: activeThread.line_user_id,
+                            display_name: activeThread.display_name,
+                          })
+                        }
+                        className="h-8 text-xs font-black bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100"
+                      >
+                        <Link2 className="w-3.5 h-3.5 mr-1" />
+                        顧客名簿と紐づける
+                      </Button>
                     )}
 
                     <Button
@@ -558,6 +794,306 @@ export function MessagesClient({
           </div>
         </div>
       </div>
+
+      {/* 公式LINE友だち一覧（新規連絡・一括確認・紐づけ）モーダル */}
+      <Dialog open={followersOpen} onOpenChange={setFollowersOpen}>
+        <DialogContent className="sm:max-w-[540px] p-0 overflow-hidden">
+          <DialogHeader className="bg-emerald-50/80 p-4 border-b border-emerald-100">
+            <div className="flex items-center justify-between gap-2 pr-6">
+              <DialogTitle className="flex items-center gap-2 text-base font-black text-gray-900">
+                <Users className="w-4 h-4 text-[#06C755]" />
+                公式LINE 友だち一覧
+                {followers.length > 0 && (
+                  <Badge variant="secondary" className="text-[11px] font-black bg-white border">
+                    {followers.length}名
+                  </Badge>
+                )}
+              </DialogTitle>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={followersLoading}
+                onClick={() => fetchFollowers(true)}
+                className="h-7 px-2.5 text-[11px] font-bold bg-white"
+              >
+                <RefreshCw
+                  className={cn("w-3 h-3 mr-1", followersLoading && "animate-spin")}
+                />
+                最新取得
+              </Button>
+            </div>
+            <p className="text-[11px] font-bold text-slate-500 mt-1">
+              まだトーク履歴がない昔のお客さんにも、ここからそのままLINEを送信・顧客紐づけできます
+            </p>
+          </DialogHeader>
+
+          <div className="p-3 border-b border-slate-100 bg-white space-y-2.5">
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Input
+                value={followerSearch}
+                onChange={(e) => setFollowerSearch(e.target.value)}
+                placeholder="LINE名・お客様名で検索..."
+                className="pl-9 h-9 text-xs bg-slate-50 border-slate-200"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {(
+                [
+                  { key: "all", label: `全員 (${followers.length})` },
+                  {
+                    key: "unlinked",
+                    label: `未連携 (${followers.filter((f) => !f.is_linked).length})`,
+                  },
+                  {
+                    key: "linked",
+                    label: `連携済 (${followers.filter((f) => f.is_linked).length})`,
+                  },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setFollowerFilter(tab.key)}
+                  className={cn(
+                    "px-2.5 py-1 rounded-full text-[11px] font-black transition-colors",
+                    followerFilter === tab.key
+                      ? "bg-[#253147] text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  )}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="max-h-[55vh] overflow-y-auto divide-y divide-slate-100 bg-white">
+            {followersLoading ? (
+              <div className="py-12 text-center text-slate-500 text-xs font-bold flex flex-col items-center gap-2">
+                <Loader2 className="w-5 h-5 animate-spin text-[#06C755]" />
+                <span>公式LINEの友だち情報を読み込み中...</span>
+              </div>
+            ) : followersError ? (
+              <div className="p-6 text-center text-xs font-bold text-red-600 space-y-2">
+                <p>{followersError}</p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => fetchFollowers(true)}
+                >
+                  再試行
+                </Button>
+              </div>
+            ) : filteredFollowers.length === 0 ? (
+              <div className="py-10 text-center text-xs font-bold text-slate-400">
+                該当する友だちが見つかりませんでした
+              </div>
+            ) : (
+              filteredFollowers.map((f) => (
+                <div
+                  key={f.line_user_id}
+                  className="px-3.5 py-2.5 flex items-center justify-between gap-2.5 hover:bg-slate-50"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    {f.picture_url ? (
+                      <img
+                        src={f.picture_url}
+                        alt={f.display_name}
+                        className="w-9 h-9 rounded-full object-cover shrink-0 border border-slate-200"
+                      />
+                    ) : (
+                      <div className="w-9 h-9 rounded-full bg-slate-200 text-slate-600 font-black text-xs flex items-center justify-center shrink-0">
+                        {f.display_name.charAt(0) || <User className="w-4 h-4" />}
+                      </div>
+                    )}
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-xs font-black text-gray-900 truncate">
+                          {f.display_name}
+                        </span>
+                        {f.is_linked ? (
+                          <Badge
+                            variant="outline"
+                            className="text-[9px] px-1.5 py-0 h-4 border-emerald-300 bg-emerald-50 text-emerald-700 font-bold"
+                          >
+                            <Check className="w-2.5 h-2.5 mr-0.5" />
+                            {f.linked_customer_name} 様
+                          </Badge>
+                        ) : (
+                          <Badge
+                            variant="outline"
+                            className="text-[9px] px-1.5 py-0 h-4 border-amber-300 bg-amber-50 text-amber-700 font-bold"
+                          >
+                            未連携
+                          </Badge>
+                        )}
+                      </div>
+
+                      {!f.is_linked && f.suggested_customer_name && (
+                        <div className="mt-0.5 flex items-center gap-1 text-[10px] font-bold text-[var(--salon-purple)]">
+                          <Sparkles className="w-3 h-3 shrink-0" />
+                          <span className="truncate">
+                            名簿一致候補：{f.suggested_customer_name} 様
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!f.is_linked && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() =>
+                          openLinkModalFor({
+                            line_user_id: f.line_user_id,
+                            display_name: f.display_name,
+                            suggested_customer_id: f.suggested_customer_id,
+                          })
+                        }
+                        className="h-7 px-2 text-[11px] font-bold border-purple-200 text-[var(--salon-purple)] hover:bg-purple-50"
+                      >
+                        <Link2 className="w-3 h-3 mr-1" />
+                        紐づけ
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => handleStartChatWithFollower(f)}
+                      className="h-7 px-2.5 text-[11px] font-black bg-[#06C755] hover:bg-[#05b34c] text-white"
+                    >
+                      <Send className="w-3 h-3 mr-1" />
+                      トーク
+                    </Button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* 顧客名簿との紐づけモーダル */}
+      <Dialog
+        open={!!linkingTarget}
+        onOpenChange={(open) => {
+          if (!open) setLinkingTarget(null);
+        }}
+      >
+        <DialogContent className="sm:max-w-[440px] p-0 overflow-hidden">
+          <DialogHeader className="bg-purple-50/80 p-4 border-b border-purple-100">
+            <DialogTitle className="flex items-center gap-2 text-base font-black text-gray-900">
+              <Link2 className="w-4 h-4 text-[var(--salon-purple)]" />
+              顧客名簿とLINEを紐づけ
+            </DialogTitle>
+            {linkingTarget && (
+              <p className="text-xs font-bold text-slate-600 mt-1">
+                対象LINEアカウント：<span className="text-gray-900">{linkingTarget.display_name}</span>
+              </p>
+            )}
+          </DialogHeader>
+
+          <div className="p-3 border-b border-slate-100 bg-white">
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Input
+                value={customerSearch}
+                onChange={(e) => setCustomerSearch(e.target.value)}
+                placeholder="お客様名・フリガナ・電話番号で検索..."
+                className="pl-9 h-9 text-xs bg-slate-50 border-slate-200"
+              />
+            </div>
+          </div>
+
+          <div className="max-h-[50vh] overflow-y-auto divide-y divide-slate-100 bg-white">
+            {followersLoading && customerOptions.length === 0 ? (
+              <div className="py-10 text-center text-xs font-bold text-slate-400 flex items-center justify-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                顧客名簿を読み込み中...
+              </div>
+            ) : filteredCustomersForLink.length === 0 ? (
+              <div className="py-10 text-center text-xs font-bold text-slate-400">
+                該当するお客様が見つかりません
+              </div>
+            ) : (
+              filteredCustomersForLink.slice(0, 60).map((c) => {
+                const isSuggested = linkingTarget?.suggested_customer_id === c.id;
+                const alreadyLinkedOther =
+                  Boolean(c.line_user_id) &&
+                  c.line_user_id !== linkingTarget?.line_user_id;
+                return (
+                  <div
+                    key={c.id}
+                    className={cn(
+                      "px-3.5 py-2.5 flex items-center justify-between gap-2",
+                      isSuggested ? "bg-purple-50/60" : "hover:bg-slate-50"
+                    )}
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-xs font-black text-gray-900 truncate">
+                          {c.name} 様
+                        </span>
+                        {isSuggested && (
+                          <Badge className="text-[9px] px-1.5 py-0 h-4 bg-[var(--salon-purple)] text-white border-0 font-black">
+                            一致候補
+                          </Badge>
+                        )}
+                        {alreadyLinkedOther && (
+                          <Badge
+                            variant="outline"
+                            className="text-[9px] px-1 py-0 h-4 border-slate-300 text-slate-500"
+                          >
+                            別LINE連携済
+                          </Badge>
+                        )}
+                      </div>
+                      {(c.name_kana || c.phone) && (
+                        <p className="text-[10px] text-slate-400 font-bold truncate mt-0.5">
+                          {[c.name_kana, c.phone].filter(Boolean).join(" / ")}
+                        </p>
+                      )}
+                    </div>
+
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={isLinkingId !== null}
+                      onClick={() => {
+                        if (!linkingTarget) return;
+                        if (
+                          alreadyLinkedOther &&
+                          !window.confirm(
+                            `${c.name}様にはすでに別のLINEが連携されています。今回のLINEアカウントで上書きしますか？`
+                          )
+                        ) {
+                          return;
+                        }
+                        handleLinkCustomer(linkingTarget.line_user_id, c.id);
+                      }}
+                      className="h-7 px-3 text-[11px] font-black bg-[var(--salon-purple)] hover:bg-[var(--salon-purple)]/90 text-white shrink-0"
+                    >
+                      {isLinkingId === c.id ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        "紐づける"
+                      )}
+                    </Button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
