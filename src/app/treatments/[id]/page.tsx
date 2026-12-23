@@ -25,7 +25,7 @@ export default async function TreatmentDetailPage({
   // 2. カルテの情報に依存するデータをすべて並列で取得（過去の履歴、前回の来店日、同じ日のカルテ、前後のカルテ、最新の契約）
   const [
     { data: pastTreatments },
-    { data: previousVisit },
+    { data: previousVisitCandidates },
     { data: sameDayTreatments },
     { data: prevDayTreatments },
     { data: nextDayTreatments },
@@ -38,7 +38,7 @@ export default async function TreatmentDetailPage({
         `
         id, visit_date, visit_time, visit_count, reserved_content, status,
         payment_status, payment_method, payment_amount,
-        handpiece_ipl_count, handpiece_shr_count, notes, photos,
+        handpiece_ipl_count, handpiece_shr_count, notes, image_paths,
         staff ( name ),
         contracts ( course_name ),
         treatment_details ( body_part, machine_type, power_level )
@@ -46,16 +46,17 @@ export default async function TreatmentDetailPage({
       )
       .eq("customer_id", treatment.customer_id)
       .lt("visit_date", treatment.visit_date)
-      .neq("status", "キャンセル")
       .order("visit_date", { ascending: false })
       .order("visit_time", { ascending: false })
-      .limit(1)
-      .maybeSingle(),
+      .limit(5),
     supabase.from("treatments").select("id, visit_time, created_at").eq("visit_date", treatment.visit_date).order("visit_time", { ascending: true }).order("created_at", { ascending: true }),
     supabase.from("treatments").select("id").lt("visit_date", treatment.visit_date).order("visit_date", { ascending: false }).order("visit_time", { ascending: false }).limit(1),
     supabase.from("treatments").select("id").gt("visit_date", treatment.visit_date).order("visit_date", { ascending: true }).order("visit_time", { ascending: true }).limit(1),
     supabase.from("contracts").select("*").eq("customer_id", treatment.customer_id).order("created_at", { ascending: false }).limit(1).maybeSingle()
   ]);
+
+  const previousVisit =
+    (previousVisitCandidates || []).find((t: any) => t.status !== "キャンセル") || null;
 
   const activeContract = treatment.contracts || latestContract || null;
 

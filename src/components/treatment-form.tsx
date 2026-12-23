@@ -89,7 +89,7 @@ type PreviousTreatmentSummary = {
   handpiece_ipl_count?: number | null;
   handpiece_shr_count?: number | null;
   notes?: string | null;
-  photos?: string[] | null;
+  image_paths?: string[] | null;
   staff?: { name?: string | null } | { name?: string | null }[] | null;
   contracts?: { course_name?: string | null } | { course_name?: string | null }[] | null;
   treatment_details?: TreatmentDetail[] | null;
@@ -2264,8 +2264,8 @@ export default function TreatmentForm({
                 previousTreatment.reserved_content || null
               );
               const prevCleanNotes = stripMeta(previousTreatment.notes || null);
-              const prevPhotos = Array.isArray(previousTreatment.photos)
-                ? previousTreatment.photos
+              const prevPhotos = Array.isArray(previousTreatment.image_paths)
+                ? previousTreatment.image_paths
                 : [];
               const GROUP_LABELS = ["フェイス", "ボディ", "デリケート"];
 
@@ -2429,20 +2429,25 @@ export default function TreatmentForm({
                     <div className="space-y-1.5">
                       <span className="text-xs font-black text-gray-800">前回の施術写真</span>
                       <div className="grid grid-cols-3 gap-2">
-                        {prevPhotos.map((url, idx) => (
-                          <button
-                            key={idx}
-                            type="button"
-                            onClick={() => setPreviewImageUrl(url)}
-                            className="aspect-square rounded-lg overflow-hidden border border-slate-200 hover:opacity-90"
-                          >
-                            <img
-                              src={url}
-                              alt={`前回施術写真${idx + 1}`}
-                              className="w-full h-full object-cover"
-                            />
-                          </button>
-                        ))}
+                        {prevPhotos.map((path, idx) => {
+                          const publicUrl = path.startsWith("http")
+                            ? path
+                            : getPublicUrl(path);
+                          return (
+                            <button
+                              key={idx}
+                              type="button"
+                              onClick={() => setPreviewImageUrl(publicUrl)}
+                              className="aspect-square rounded-lg overflow-hidden border border-slate-200 hover:opacity-90"
+                            >
+                              <img
+                                src={publicUrl}
+                                alt={`前回施術写真${idx + 1}`}
+                                className="w-full h-full object-cover"
+                              />
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
