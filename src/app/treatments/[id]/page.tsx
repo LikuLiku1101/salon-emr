@@ -32,7 +32,25 @@ export default async function TreatmentDetailPage({
     { data: latestContract }
   ] = await Promise.all([
     supabase.from("treatments").select("id, contract_id, visit_date, status, notes").eq("customer_id", treatment.customer_id).lte("visit_date", treatment.visit_date).order("visit_date", { ascending: true }),
-    supabase.from("treatments").select("id, visit_date").eq("customer_id", treatment.customer_id).lt("visit_date", treatment.visit_date).order("visit_date", { ascending: false }).limit(1).maybeSingle(),
+    supabase
+      .from("treatments")
+      .select(
+        `
+        id, visit_date, visit_time, visit_count, reserved_content, status,
+        payment_status, payment_method, payment_amount,
+        handpiece_ipl_count, handpiece_shr_count, notes, photos,
+        staff ( name ),
+        contracts ( course_name ),
+        treatment_details ( body_part, machine_type, power_level )
+      `
+      )
+      .eq("customer_id", treatment.customer_id)
+      .lt("visit_date", treatment.visit_date)
+      .neq("status", "キャンセル")
+      .order("visit_date", { ascending: false })
+      .order("visit_time", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
     supabase.from("treatments").select("id, visit_time, created_at").eq("visit_date", treatment.visit_date).order("visit_time", { ascending: true }).order("created_at", { ascending: true }),
     supabase.from("treatments").select("id").lt("visit_date", treatment.visit_date).order("visit_date", { ascending: false }).order("visit_time", { ascending: false }).limit(1),
     supabase.from("treatments").select("id").gt("visit_date", treatment.visit_date).order("visit_date", { ascending: true }).order("visit_time", { ascending: true }).limit(1),
@@ -84,6 +102,7 @@ export default async function TreatmentDetailPage({
         lastVisitDate: previousVisit?.visit_date || null,
         lastVisitId: previousVisit?.id || null
       }}
+      previousTreatment={previousVisit || null}
       pagination={{ prevId, nextId }}
     />
   );

@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { LoadingLink } from "@/components/loading-link";
-import { LineJoinDialog } from "@/components/line-join-dialog-wrapper";
+import { getUnreadLineCount } from "@/lib/push";
 import {
   getRecentDashboardNotices,
   type DashboardNotice,
@@ -151,8 +151,8 @@ export default async function Dashboard() {
   const yesterdayJst = new Date(todayJst.getTime() - 24 * 60 * 60 * 1000);
   const yesterday = format(yesterdayJst, "yyyy-MM-dd");
 
-  // 本日の予約情報・箱貸し・直近7日以内の新着お知らせ（＋オーナーのみスタッフ操作履歴）を並列取得
-  const [{ data: todayTreatments }, todayRentalsRes, recentNotices, staffActivity] = await Promise.all([
+  // 本日の予約情報・箱貸し・未読LINE件数・直近7日以内の新着お知らせ（＋オーナーのみスタッフ操作履歴）を並列取得
+  const [{ data: todayTreatments }, todayRentalsRes, unreadLineCount, recentNotices, staffActivity] = await Promise.all([
     supabase
       .from("treatments")
       .select(
@@ -170,6 +170,7 @@ export default async function Dashboard() {
       .select("id, rental_date, start_time, end_time")
       .eq("rental_date", today)
       .order("start_time", { ascending: true }),
+    getUnreadLineCount().catch(() => 0),
     getRecentDashboardNotices(10).catch((err) => {
       console.error("[Dashboard] Failed to load notices:", err);
       return [] as DashboardNotice[];
@@ -197,40 +198,66 @@ export default async function Dashboard() {
   ].sort((a, b) => a.sortTime.localeCompare(b.sortTime));
 
   return (
-    <div className="p-4 sm:p-8 max-w-7xl mx-auto space-y-8">
-      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-6">
+    <div className="p-3 sm:p-6 max-w-7xl mx-auto space-y-5 sm:space-y-6">
+      <header className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-3 sm:pb-4">
         <div>
-          <h1 className="text-3xl font-black tracking-tight text-gray-900">ダッシュボード</h1>
-          <p className="text-muted-foreground mt-1 text-sm font-bold" suppressHydrationWarning>
+          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-gray-900">ダッシュボード</h1>
+          <p className="text-muted-foreground mt-0.5 text-xs sm:text-sm font-bold" suppressHydrationWarning>
             今日（{format(todayJst, "yyyy年MM月dd日(E)", { locale: ja })}）の営業状況
           </p>
         </div>
       </header>
 
-      {/* クイックアクションボタン */}
-      <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      {/* クイックメニュー＆登録ボタン（コンパクト6ボタン・3列×2行 / PC6列） */}
+      <div className="grid grid-cols-3 lg:grid-cols-6 gap-2 sm:gap-2.5">
+        <LoadingLink href="/customers" className="group">
+          <div className="h-16 sm:h-[72px] bg-white border border-slate-200 text-slate-800 rounded-xl px-2 py-2 flex flex-col items-center justify-center gap-1 shadow-xs hover:border-slate-300 hover:bg-slate-50 transition-all active:scale-95">
+            <Users className="w-5 h-5 text-slate-700" />
+            <span className="text-[11px] sm:text-xs font-black leading-tight text-center">顧客管理</span>
+          </div>
+        </LoadingLink>
+
+        <LoadingLink href="/treatments" className="group">
+          <div className="h-16 sm:h-[72px] bg-white border border-purple-200 text-purple-800 rounded-xl px-2 py-2 flex flex-col items-center justify-center gap-1 shadow-xs hover:border-purple-300 hover:bg-purple-50/70 transition-all active:scale-95">
+            <Calendar className="w-5 h-5 text-[var(--salon-purple)]" />
+            <span className="text-[11px] sm:text-xs font-black leading-tight text-center">予約カルテ</span>
+          </div>
+        </LoadingLink>
+
+        <LoadingLink href="/messages" className="group">
+          <div className="h-16 sm:h-[72px] bg-[#06C755]/10 border border-[#06C755]/40 text-[#047835] rounded-xl px-2 py-2 flex flex-col items-center justify-center gap-1 shadow-xs hover:bg-[#06C755]/15 transition-all active:scale-95 relative">
+            <span className="relative inline-flex">
+              <MessageCircle className="w-5 h-5 text-[#06C755]" />
+              {unreadLineCount > 0 && (
+                <span className="absolute -top-1.5 -right-2.5 min-w-4 h-4 px-1 rounded-full bg-red-500 text-white text-[9px] font-black flex items-center justify-center shadow-xs">
+                  {unreadLineCount > 99 ? "99+" : unreadLineCount}
+                </span>
+              )}
+            </span>
+            <span className="text-[11px] sm:text-xs font-black leading-tight text-center">LINE</span>
+          </div>
+        </LoadingLink>
+
         <LoadingLink href="/treatments/new-sheet" className="group">
-          <div className="h-24 sm:h-32 bg-[var(--salon-purple)] text-white rounded-2xl p-4 sm:p-6 flex flex-col justify-between shadow-lg shadow-purple-200 hover:shadow-purple-300 hover:-translate-y-1 transition-all active:scale-95 relative overflow-hidden">
-            <Sparkles className="absolute -right-2 -top-2 w-16 h-16 opacity-10 group-hover:scale-110 transition-transform" />
-            <FilePlus className="w-6 h-6 sm:w-8 sm:h-8" />
-            <span className="text-base sm:text-lg font-black leading-tight">施術シート<br className="sm:hidden" />登録</span>
+          <div className="h-16 sm:h-[72px] bg-[var(--salon-purple)] text-white rounded-xl px-2 py-2 flex flex-col items-center justify-center gap-1 shadow-sm hover:opacity-95 transition-all active:scale-95">
+            <FilePlus className="w-5 h-5" />
+            <span className="text-[11px] sm:text-xs font-black leading-tight text-center">施術シート登録</span>
           </div>
         </LoadingLink>
 
         <LoadingLink href="/treatments/new" className="group">
-          <div className="h-24 sm:h-32 bg-white border-2 border-[var(--salon-purple)] text-[var(--salon-purple)] rounded-2xl p-4 sm:p-6 flex flex-col justify-between shadow-md hover:shadow-lg hover:bg-purple-50 hover:-translate-y-1 transition-all active:scale-95 relative overflow-hidden">
-            <Plus className="w-6 h-6 sm:w-8 sm:h-8" />
-            <span className="text-base sm:text-lg font-black leading-tight">新規予約<br className="sm:hidden" />登録</span>
+          <div className="h-16 sm:h-[72px] bg-white border-2 border-[var(--salon-purple)] text-[var(--salon-purple)] rounded-xl px-2 py-2 flex flex-col items-center justify-center gap-1 shadow-xs hover:bg-purple-50 transition-all active:scale-95">
+            <Plus className="w-5 h-5" />
+            <span className="text-[11px] sm:text-xs font-black leading-tight text-center">新規予約登録</span>
           </div>
         </LoadingLink>
 
         <Link href="/customers/new" className="group">
-          <div className="h-24 sm:h-32 bg-[var(--salon-teal)] text-white rounded-2xl p-4 sm:p-6 flex flex-col justify-between shadow-lg shadow-teal-100 hover:shadow-teal-200 hover:-translate-y-1 transition-all active:scale-95 relative overflow-hidden">
-            <UserPlus className="w-6 h-6 sm:w-8 sm:h-8" />
-            <span className="text-base sm:text-lg font-black leading-tight">新規顧客<br className="sm:hidden" />登録</span>
+          <div className="h-16 sm:h-[72px] bg-[var(--salon-teal)] text-white rounded-xl px-2 py-2 flex flex-col items-center justify-center gap-1 shadow-sm hover:opacity-95 transition-all active:scale-95">
+            <UserPlus className="w-5 h-5" />
+            <span className="text-[11px] sm:text-xs font-black leading-tight text-center">新規顧客登録</span>
           </div>
         </Link>
-        <LineJoinDialog />
       </div>
 
       {/* メインエリア：PCは2カラム（左: 本日の予約 / 右: 新着のお知らせ）、スマホは縦並び */}
@@ -364,14 +391,14 @@ export default async function Dashboard() {
               })}
             </div>
           ) : (
-            <div className="bg-gray-50 rounded-2xl border-2 border-dashed border-gray-200 p-12 text-center">
-              <div className="flex flex-col items-center gap-3">
-                <div className="w-16 h-16 bg-white rounded-full flex items-center justify-center shadow-sm border border-gray-100">
-                  <Calendar className="h-8 w-8 text-gray-300" />
+            <div className="bg-gray-50 rounded-2xl border-2 border-dashed border-gray-200 p-6 sm:p-8 text-center">
+              <div className="flex flex-col items-center gap-2">
+                <div className="w-12 h-12 bg-white rounded-full flex items-center justify-center shadow-sm border border-gray-100">
+                  <Calendar className="h-6 w-6 text-gray-300" />
                 </div>
-                <div className="space-y-1">
-                  <p className="text-lg font-bold text-gray-400">本日の予約はありません</p>
-                  <p className="text-sm text-gray-400">登録された予約がここに表示されます</p>
+                <div className="space-y-0.5">
+                  <p className="text-base font-bold text-gray-400">本日の予約はありません</p>
+                  <p className="text-xs text-gray-400">登録された予約がここに表示されます</p>
                 </div>
               </div>
             </div>

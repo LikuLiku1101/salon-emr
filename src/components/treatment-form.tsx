@@ -40,9 +40,18 @@ import {
   Calendar,
   Clock,
   Sparkles,
-  Loader2
+  Loader2,
+  History,
+  Copy,
+  ExternalLink,
 } from "lucide-react";
 import { createClient } from "@/utils/supabase/client";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   Accordion,
   AccordionContent,
@@ -66,6 +75,24 @@ type VisitInfo = {
   contractTotalAmount?: number | undefined;
   lastVisitDate: string | null;
   lastVisitId: string | null;
+};
+
+type PreviousTreatmentSummary = {
+  id: string;
+  visit_date: string;
+  visit_time?: string | null;
+  visit_count?: number | null;
+  reserved_content?: string | null;
+  payment_status?: string | null;
+  payment_method?: string | null;
+  payment_amount?: number | null;
+  handpiece_ipl_count?: number | null;
+  handpiece_shr_count?: number | null;
+  notes?: string | null;
+  photos?: string[] | null;
+  staff?: { name?: string | null } | { name?: string | null }[] | null;
+  contracts?: { course_name?: string | null } | { course_name?: string | null }[] | null;
+  treatment_details?: TreatmentDetail[] | null;
 };
 
 // テーブル・ポイント表示用のグループ分け（3段）
@@ -177,15 +204,18 @@ export default function TreatmentForm({
   treatmentDetails,
   staffList,
   visitInfo,
+  previousTreatment = null,
   pagination
 }: { 
   treatment: any, 
   treatmentDetails: TreatmentDetail[],
   staffList: { id: string, name: string }[],
   visitInfo: VisitInfo,
+  previousTreatment?: PreviousTreatmentSummary | null,
   pagination?: { prevId: string | null; nextId: string | null; }
 }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [showPreviousModal, setShowPreviousModal] = useState(false);
   
   // キャンペーン・オプション・ピンセット脱毛の状態
   const [selectedCampaign, setSelectedCampaign] = useState<string>(extractCampaign(treatment.notes));
@@ -330,6 +360,30 @@ export default function TreatmentForm({
   }, {} as Record<string, Omit<TreatmentDetail, 'body_part'>>);
 
   const [details, setDetails] = useState<Record<string, Omit<TreatmentDetail, 'body_part'>>>(initialDetailsState);
+
+  const handleCopyPreviousDetails = () => {
+    const prevList = previousTreatment?.treatment_details || [];
+    if (prevList.length === 0) {
+      toast.info("前回の出力データがありません");
+      return;
+    }
+    const nextDetails: Record<string, Omit<TreatmentDetail, "body_part">> = {};
+    const nextParts: string[] = [];
+    for (const d of prevList) {
+      let partName = d.body_part;
+      if (partName === "口回り") partName = "口周り";
+      if (partName === "足首先") partName = "足首から先";
+      nextDetails[partName] = {
+        machine_type: d.machine_type === "SHR" ? "SHR" : "IPL",
+        power_level: d.power_level || "",
+      };
+      if (!nextParts.includes(partName)) nextParts.push(partName);
+    }
+    setDetails(nextDetails);
+    setSelectedParts(nextParts);
+    setShowPreviousModal(false);
+    toast.success(`前回の出力表（${nextParts.length}部位）をコピーしました`);
+  };
 
   // 予約時の内容から、コースまたは部位を初期化
   const [bookedCourse, setBookedCourse] = useState<string | null>(initialCourseItem);
@@ -931,14 +985,23 @@ export default function TreatmentForm({
               <Activity className="w-2.5 h-2.5" />
               来店: {visitCount || visitInfo.totalVisitsCount}回目
             </span>
-            {visitInfo.lastVisitDate && (
-              <Link 
+            {previousTreatment ? (
+              <button
+                type="button"
+                onClick={() => setShowPreviousModal(true)}
+                className="bg-purple-50 border border-purple-300 text-[var(--salon-purple)] px-2.5 py-0.5 rounded-md inline-flex items-center gap-1 hover:bg-purple-100 active:scale-95 transition-all font-black shadow-2xs"
+              >
+                <History className="w-3 h-3" />
+                前回の施術を見る ({format(new Date(previousTreatment.visit_date), "M/d")})
+              </button>
+            ) : visitInfo.lastVisitDate ? (
+              <Link
                 href={`/treatments/${visitInfo.lastVisitId}`}
                 className="bg-white border border-gray-200 text-gray-500 px-2 py-0.5 rounded-md flex items-center gap-1 hover:bg-gray-50 transition-colors"
               >
                 前回: {format(new Date(visitInfo.lastVisitDate), "M/d")}
               </Link>
-            )}
+            ) : null}
             {visitInfo.contractVisitCount !== null && visitInfo.contractName && (
               <span className="bg-white border border-[var(--salon-purple)]/20 text-[var(--salon-purple)] px-2 py-0.5 rounded-md">
                 {visitInfo.contractName} ({visitInfo.contractVisitCount}/{visitInfo.contractInstallments ?? "-"})
@@ -1521,11 +1584,25 @@ export default function TreatmentForm({
         </Accordion>
 
         {/* 出力表ラベル */}
-        <div className="flex items-end gap-3 mt-10">
-          <div className="bg-[var(--salon-purple)] text-white px-8 py-1 font-bold text-center">
-            出力表
+        <div className="flex flex-wrap items-center justify-between gap-2 mt-10">
+          <div className="flex items-end gap-3">
+            <div className="bg-[var(--salon-purple)] text-white px-8 py-1 font-bold text-center">
+              出力表
+            </div>
+            <span className="text-gray-700 text-sm font-medium mb-0.5">※複数選択可</span>
           </div>
-          <span className="text-gray-700 text-sm font-medium mb-0.5">※複数選択可</span>
+          {previousTreatment && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setShowPreviousModal(true)}
+              className="h-8 px-3 text-xs font-black border-purple-300 bg-purple-50/80 text-[var(--salon-purple)] hover:bg-purple-100 gap-1.5"
+            >
+              <History className="w-3.5 h-3.5" />
+              前回の施術・出力を確認
+            </Button>
+          )}
         </div>
 
         {/* 部位選択グリッド（出力表の上部、3段構成・左寄せ） */}
@@ -2144,6 +2221,256 @@ export default function TreatmentForm({
           </>
         )}
       </div>
+
+      {/* 前回の施術内容確認モーダル */}
+      {previousTreatment && (
+        <Dialog open={showPreviousModal} onOpenChange={setShowPreviousModal}>
+          <DialogContent className="sm:max-w-[540px] max-h-[86vh] p-0 overflow-hidden flex flex-col bg-white">
+            <DialogHeader className="bg-purple-50/90 px-4 py-3.5 border-b border-purple-100 shrink-0">
+              <DialogTitle className="flex items-center gap-2 text-base font-black text-gray-900">
+                <History className="w-4 h-4 text-[var(--salon-purple)]" />
+                前回の施術内容
+                <span className="text-xs font-bold text-[var(--salon-purple)] bg-white border border-purple-200 px-2 py-0.5 rounded-full">
+                  {format(new Date(previousTreatment.visit_date), "yyyy年M月d日(E)", { locale: ja })}
+                  {previousTreatment.visit_time
+                    ? ` ${previousTreatment.visit_time.substring(0, 5)}`
+                    : ""}
+                </span>
+              </DialogTitle>
+            </DialogHeader>
+
+            {(() => {
+              const prevStaff = Array.isArray(previousTreatment.staff)
+                ? previousTreatment.staff[0]
+                : previousTreatment.staff;
+              const prevContract = Array.isArray(previousTreatment.contracts)
+                ? previousTreatment.contracts[0]
+                : previousTreatment.contracts;
+              const prevDetailsMap = (previousTreatment.treatment_details || []).reduce(
+                (acc, d) => {
+                  let part = d.body_part;
+                  if (part === "口回り") part = "口周り";
+                  if (part === "足首先") part = "足首から先";
+                  acc[part] = d;
+                  return acc;
+                },
+                {} as Record<string, TreatmentDetail>
+              );
+              const prevDetailCount = Object.keys(prevDetailsMap).length;
+              const prevCampaign = extractCampaign(previousTreatment.notes || null);
+              const prevOpts = extractOptions(previousTreatment.notes || null);
+              const prevPinset = extractPinset(
+                previousTreatment.notes || null,
+                previousTreatment.reserved_content || null
+              );
+              const prevCleanNotes = stripMeta(previousTreatment.notes || null);
+              const prevPhotos = Array.isArray(previousTreatment.photos)
+                ? previousTreatment.photos
+                : [];
+              const GROUP_LABELS = ["フェイス", "ボディ", "デリケート"];
+
+              return (
+                <div className="p-4 overflow-y-auto space-y-4 flex-1">
+                  {/* 基本情報サマリー */}
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold">
+                    {prevStaff?.name && (
+                      <span className="bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg">
+                        担当：{prevStaff.name}
+                      </span>
+                    )}
+                    {(prevContract?.course_name || previousTreatment.reserved_content) && (
+                      <span className="bg-emerald-50 border border-emerald-200 text-emerald-700 px-2.5 py-1 rounded-lg">
+                        {prevContract?.course_name || previousTreatment.reserved_content}
+                      </span>
+                    )}
+                    {prevPinset && (
+                      <span className="bg-pink-50 border border-pink-200 text-pink-700 px-2.5 py-1 rounded-lg">
+                        ピンセット脱毛({prevPinset}分)
+                      </span>
+                    )}
+                    {prevCampaign && (
+                      <span className="bg-amber-50 border border-amber-200 text-amber-800 px-2.5 py-1 rounded-lg">
+                        {prevCampaign}
+                      </span>
+                    )}
+                    {prevOpts.shaving && (
+                      <span className="bg-slate-100 text-slate-700 px-2 py-1 rounded-lg">
+                        剃毛
+                      </span>
+                    )}
+                    {prevOpts.anesthesia && (
+                      <span className="bg-slate-100 text-slate-700 px-2 py-1 rounded-lg">
+                        麻酔
+                      </span>
+                    )}
+                  </div>
+
+                  {/* 前回の出力表 */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-black text-gray-800 flex items-center gap-1.5">
+                        <Zap className="w-3.5 h-3.5 text-[var(--salon-purple)]" />
+                        前回の出力表（{prevDetailCount}部位）
+                      </span>
+                      {isEditMode && prevDetailCount > 0 && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={handleCopyPreviousDetails}
+                          className="h-7 px-2.5 text-[11px] font-black bg-[var(--salon-purple)] hover:bg-[var(--salon-purple)]/90 text-white gap-1"
+                        >
+                          <Copy className="w-3 h-3" />
+                          今回へコピー
+                        </Button>
+                      )}
+                    </div>
+
+                    {prevDetailCount === 0 ? (
+                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 text-center text-xs font-bold text-slate-400">
+                        前回の出力記録はありません
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5 rounded-xl bg-slate-50/70 border border-slate-200 p-3">
+                        {TABLE_GROUPS.map((group, gIdx) => {
+                          const items = group.filter((p) => prevDetailsMap[p]);
+                          if (items.length === 0) return null;
+                          return (
+                            <div key={gIdx} className="space-y-1">
+                              <div className="text-[10px] font-black text-slate-400">
+                                {GROUP_LABELS[gIdx]}
+                              </div>
+                              <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
+                                {items.map((part) => {
+                                  const d = prevDetailsMap[part];
+                                  const isShr = d.machine_type === "SHR";
+                                  return (
+                                    <div
+                                      key={part}
+                                      className={cn(
+                                        "rounded-lg border px-2 py-1.5 bg-white flex flex-col items-center text-center shadow-2xs",
+                                        isShr
+                                          ? "border-teal-200 bg-teal-50/40"
+                                          : "border-purple-200 bg-purple-50/40"
+                                      )}
+                                    >
+                                      <span className="text-[10px] font-bold text-gray-700 truncate w-full">
+                                        {part}
+                                      </span>
+                                      <div className="flex items-baseline gap-1 mt-0.5">
+                                        <span
+                                          className={cn(
+                                            "text-[9px] font-black px-1 rounded",
+                                            isShr
+                                              ? "bg-teal-600 text-white"
+                                              : "bg-[var(--salon-purple)] text-white"
+                                          )}
+                                        >
+                                          {d.machine_type}
+                                        </span>
+                                        <span className="text-sm font-black text-gray-900 tabular-nums">
+                                          {d.power_level || "-"}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* メモ・特記事項 */}
+                  <div className="space-y-1.5">
+                    <span className="text-xs font-black text-gray-800">
+                      前回のメモ・特記事項
+                    </span>
+                    <div className="rounded-xl bg-amber-50/50 border border-amber-200/80 p-3 text-xs font-medium text-gray-800 whitespace-pre-wrap leading-relaxed min-h-[48px]">
+                      {prevCleanNotes || (
+                        <span className="text-slate-400 font-bold">メモなし</span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* お支払い・ハンドピース情報 */}
+                  {(previousTreatment.payment_status ||
+                    previousTreatment.payment_amount ||
+                    previousTreatment.handpiece_ipl_count ||
+                    previousTreatment.handpiece_shr_count) && (
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-2.5">
+                        <div className="text-[10px] font-bold text-slate-400">お支払い</div>
+                        <div className="font-black text-gray-800 mt-0.5">
+                          {[
+                            previousTreatment.payment_status,
+                            previousTreatment.payment_method,
+                            previousTreatment.payment_amount != null
+                              ? `¥${Number(previousTreatment.payment_amount).toLocaleString()}`
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" / ") || "-"}
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-2.5">
+                        <div className="text-[10px] font-bold text-slate-400">ハンドピース</div>
+                        <div className="font-black text-gray-800 mt-0.5 tabular-nums">
+                          IPL: {previousTreatment.handpiece_ipl_count ?? "-"} / SHR:{" "}
+                          {previousTreatment.handpiece_shr_count ?? "-"}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 前回の施術写真 */}
+                  {prevPhotos.length > 0 && (
+                    <div className="space-y-1.5">
+                      <span className="text-xs font-black text-gray-800">前回の施術写真</span>
+                      <div className="grid grid-cols-3 gap-2">
+                        {prevPhotos.map((url, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => setPreviewImageUrl(url)}
+                            className="aspect-square rounded-lg overflow-hidden border border-slate-200 hover:opacity-90"
+                          >
+                            <img
+                              src={url}
+                              alt={`前回施術写真${idx + 1}`}
+                              className="w-full h-full object-cover"
+                            />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            <div className="px-4 py-3 border-t border-slate-100 bg-slate-50 flex items-center justify-between gap-2 shrink-0">
+              <Link
+                href={`/treatments/${previousTreatment.id}`}
+                className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-[var(--salon-purple)] hover:underline"
+              >
+                前回カルテ画面を開く
+                <ExternalLink className="w-3 h-3" />
+              </Link>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setShowPreviousModal(false)}
+                className="font-black bg-white px-5"
+              >
+                閉じる
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+      )}
 
       {/* 写真タップ時の全画面拡大モーダル */}
       {previewImageUrl && (
