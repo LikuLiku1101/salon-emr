@@ -75,6 +75,8 @@ interface LineChatPanelProps {
   onUnreadChange?: (count: number) => void;
   /** メッセージ送信成功時のコールバック */
   onMessageSent?: () => void;
+  /** 外部からの再取得トリガー（値が変わると最新メッセージを取得） */
+  refreshTrigger?: number;
 }
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
@@ -113,6 +115,7 @@ export function LineChatPanel({
   showTreatmentBar = true,
   onUnreadChange,
   onMessageSent,
+  refreshTrigger,
 }: LineChatPanelProps) {
   const cacheKey = initialLineUserId || customerId || "";
   const initialCached = cacheKey ? chatMemoryCache.get(cacheKey) : undefined;
@@ -271,6 +274,12 @@ export function LineChatPanel({
 
     fetchMessages({ silent: Boolean(cached), markRead: isOpen });
   }, [customerId, initialLineUserId]);
+
+  useEffect(() => {
+    if (typeof refreshTrigger === "number" && refreshTrigger > 0) {
+      fetchMessages({ silent: true, markRead: isOpen });
+    }
+  }, [refreshTrigger]);
 
   // 折りたたみを開いた瞬間に既読化＆下端スクロール
   useEffect(() => {

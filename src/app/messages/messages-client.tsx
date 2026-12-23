@@ -29,6 +29,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { LineChatPanel } from "@/components/line-chat-panel";
+import { LineLinkRequestDialog } from "@/components/line-link-request-dialog";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -131,6 +132,13 @@ export function MessagesClient({
   } | null>(null);
   const [customerSearch, setCustomerSearch] = useState("");
   const [isLinkingId, setIsLinkingId] = useState<string | null>(null);
+
+  // 未連携ユーザーへ「LINE連携お願い」送信モーダル
+  const [linkRequestTarget, setLinkRequestTarget] = useState<{
+    lineUserId: string;
+    displayName: string;
+  } | null>(null);
+  const [chatRefreshTrigger, setChatRefreshTrigger] = useState(0);
 
   const fetchThreads = useCallback(async (silent = false) => {
     if (!silent) setIsRefreshing(true);
@@ -703,7 +711,7 @@ export function MessagesClient({
                   </Button>
 
                   <div className="flex flex-wrap items-center gap-1.5 ml-auto">
-                    {activeThread.customer_id ? (
+                    {activeThread.is_linked && activeThread.customer_id ? (
                       <Link
                         href={`/customers/${activeThread.customer_id}`}
                         className="inline-flex items-center gap-1.5 text-xs font-black text-[var(--salon-purple)] hover:underline bg-white px-3 py-1.5 rounded-lg border border-purple-200 shadow-2xs"
@@ -713,21 +721,37 @@ export function MessagesClient({
                         <ExternalLink className="w-3 h-3" />
                       </Link>
                     ) : (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          openLinkModalFor({
-                            line_user_id: activeThread.line_user_id,
-                            display_name: activeThread.display_name,
-                          })
-                        }
-                        className="h-8 text-xs font-black bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100"
-                      >
-                        <Link2 className="w-3.5 h-3.5 mr-1" />
-                        顧客名簿と紐づける
-                      </Button>
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() =>
+                            setLinkRequestTarget({
+                              lineUserId: activeThread.line_user_id,
+                              displayName: activeThread.display_name,
+                            })
+                          }
+                          className="h-8 text-xs font-black bg-[#06C755] hover:bg-[#05b34c] text-white shadow-2xs"
+                        >
+                          <Send className="w-3.5 h-3.5 mr-1" />
+                          LINE連携お願い
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            openLinkModalFor({
+                              line_user_id: activeThread.line_user_id,
+                              display_name: activeThread.display_name,
+                            })
+                          }
+                          className="h-8 text-xs font-black bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100"
+                        >
+                          <Link2 className="w-3.5 h-3.5 mr-1" />
+                          顧客名簿と紐づける
+                        </Button>
+                      </>
                     )}
 
                     <Button
@@ -776,6 +800,7 @@ export function MessagesClient({
                   defaultOpen={true}
                   heightClass="h-[58vh]"
                   onMessageSent={() => fetchThreads(true)}
+                  refreshTrigger={chatRefreshTrigger}
                 />
               </>
             ) : (
@@ -1094,6 +1119,20 @@ export function MessagesClient({
           </div>
         </DialogContent>
       </Dialog>
+      {/* 未連携ユーザー向け：LINE連携お願い送信モーダル */}
+      <LineLinkRequestDialog
+        open={!!linkRequestTarget}
+        onOpenChange={(open) => {
+          if (!open) setLinkRequestTarget(null);
+        }}
+        fixedLineUser={linkRequestTarget}
+        initialCustomers={customerOptions}
+        initialFollowers={followers}
+        onSent={() => {
+          setChatRefreshTrigger((n) => n + 1);
+          fetchThreads(true);
+        }}
+      />
     </div>
   );
 }

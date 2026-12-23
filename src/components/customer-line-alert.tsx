@@ -10,8 +10,10 @@ import {
   RefreshCw,
   MessageCircle,
   CheckCircle2,
+  Send,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { LineLinkRequestDialog } from "@/components/line-link-request-dialog";
 import {
   Dialog,
   DialogContent,
@@ -32,6 +34,7 @@ export function CustomerLineAlert({
 }) {
   const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
+  const [isLinkRequestOpen, setIsLinkRequestOpen] = useState(false);
   const [origin, setOrigin] = useState("https://salon-emr.vercel.app");
   const [copied, setCopied] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -94,7 +97,15 @@ export function CustomerLineAlert({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0 sm:ml-2">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0 sm:ml-2">
+          <Button
+            type="button"
+            onClick={() => setIsLinkRequestOpen(true)}
+            className="w-full sm:w-auto h-12 px-4 bg-[var(--salon-purple)] hover:bg-[var(--salon-purple)]/90 text-white font-black text-sm rounded-xl shadow-md gap-2 active:scale-95 transition-all"
+          >
+            <Send className="w-4 h-4" />
+            LINE連携お願い
+          </Button>
           <Button
             type="button"
             onClick={() => setIsOpen(true)}
@@ -105,6 +116,13 @@ export function CustomerLineAlert({
           </Button>
         </div>
       </div>
+
+      {/* 未連携のお客様へ専用URL付き「LINE連携のお願い」送信確認ポップアップ */}
+      <LineLinkRequestDialog
+        open={isLinkRequestOpen}
+        onOpenChange={setIsLinkRequestOpen}
+        fixedCustomer={{ id: customerId, name: customerName }}
+      />
 
       {/* 顧客専用 LINE連携 QRコードモーダル */}
       <Dialog open={isOpen} onOpenChange={setIsOpen}>
