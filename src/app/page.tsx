@@ -220,7 +220,7 @@ export default async function Dashboard() {
         <LoadingLink href="/treatments" className="group">
           <div className="h-16 sm:h-[72px] bg-white border border-purple-200 text-purple-800 rounded-xl px-2 py-2 flex flex-col items-center justify-center gap-1 shadow-xs hover:border-purple-300 hover:bg-purple-50/70 transition-all active:scale-95">
             <Calendar className="w-5 h-5 text-[var(--salon-purple)]" />
-            <span className="text-[11px] sm:text-xs font-black leading-tight text-center">予約カルテ</span>
+            <span className="text-[11px] sm:text-xs font-black leading-tight text-center">カレンダー</span>
           </div>
         </LoadingLink>
 

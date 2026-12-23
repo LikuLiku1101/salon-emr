@@ -11,7 +11,7 @@ import { syncAppBadge, UNREAD_SYNC_EVENT } from "@/lib/app-badge";
 const navItems = [
   { name: "ダッシュボード", href: "/", icon: LayoutDashboard },
   { name: "顧客・管理", href: "/customers", icon: Users },
-  { name: "予約・カルテ", href: "/treatments", icon: CalendarDays },
+  { name: "カレンダー", href: "/treatments", icon: CalendarDays },
   { name: "LINE", href: "/messages", icon: MessageCircle },
   { name: "施術明細", href: "/my-payroll", icon: FileText },
   { name: "経営者用", href: "/dashboard", icon: TrendingUp },
